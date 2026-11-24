@@ -77,3 +77,16 @@ export function describe(cfg: ExecutorConfig): string {
     `wallet key: ${cfg.onchain.privateKey ? "set (hidden)" : "not set"} · telegram: ${cfg.telegram.token && cfg.telegram.chatId ? "on" : "off"}`,
   ].join("\n");
 }
+
+/** The one-line "I'm alive" ping sent when a run starts. No key, no token. */
+export function onlineMessage(cfg: ExecutorConfig, forMinutes: number | undefined, now = Date.now()): string {
+  const r = cfg.risk;
+  const mode = r.killed ? "KILLED — no bets" : r.liveTrading ? `LIVE on ${cfg.venue}` : "DRY RUN";
+  const until =
+    forMinutes === undefined ? "until stopped" : `until ~${new Date(now + forMinutes * 60_000).toISOString().slice(11, 16)} UTC, then the next job takes over`;
+  return (
+    `🟢 fade-executor online · ${mode}\n` +
+    `watching ${cfg.targets.join("/")} with ${cfg.lead} · $${r.stakeUsd}/bet · max $${r.maxStakePerDay}/day · stop after ${r.maxLossesPerDay} losses\n` +
+    `${until}`
+  );
+}
