@@ -1,0 +1,183 @@
+// The loop: wake just after every 5m close, look for the setup, run every risk
+// rule, then bet (live) or record what it would have bet (dry run). After each
+// position's 30 minutes it scores the result from price, so the daily-loss stop
+// and the record work the same way live and dry.
+
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { dirname } from "node:path";
+import type { Candle, Interval } from "./feed.js";
+import type { AlertDispatcher } from "./alerts.js";
+import type { ExecutorConfig } from "./config.js";
+import { evaluateFadeSignal } from "./signal.js";
+import { check, lossesToday, stakedToday, type LedgerEntry } from "./risk.js";
+import type { Venue } from "./venues/types.js";
+
+export type Fetch = (symbol: string, interval: Interval, limit: number, endTime?: number) => Promise<Candle[]>;
+
+const BAR_MS = 5 * 60_000;
+const hhmm = (t: number): string => new Date(t).toISOString().slice(11, 16);
+const fmt = (x: number): string => x.toLocaleString("en-US", { maximumFractionDigits: x >= 1000 ? 1 : 4 });
+
+export class Ledger {
+  constructor(private readonly path: string) {}
+  read(): LedgerEntry[] {
+    try {
+      const v = JSON.parse(readFileSync(this.path, "utf8")) as unknown;
+      return Array.isArray(v) ? (v as LedgerEntry[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  write(entries: LedgerEntry[]): void {
+    mkdirSync(dirname(this.path), { recursive: true });
+    writeFileSync(this.path, JSON.stringify(entries, null, 2));
+  }
+}
+
+export class Executor {
+  private running = false;
+  private readonly ledger: Ledger;
+
+  constructor(
+    private readonly cfg: ExecutorConfig,
+    private readonly venue: Venue | null,
+    private readonly dispatcher: AlertDispatcher,
+    private readonly fetch: Fetch
+  ) {
+    this.ledger = new Ledger(cfg.ledgerPath);
+  }
+
+  private async notify(symbol: string, text: string, now: number): Promise<void> {
+    await this.dispatcher.dispatch({
+      symbol, timeframeMin: 30, direction: "NONE", confidence: 0, entryPrice: 0,
+      reason: text, strategy: "fade-executor", live: this.cfg.risk.liveTrading, ts: now, kind: "info",
+    });
+  }
+
+  /** Re-read the kill switch every tick, so creating the kill file stops the next bet. */
+  private killed(): boolean {
+    return this.cfg.risk.killed || existsSync(this.cfg.killFile);
+  }
+
+  /** One pass at a 5m close. Returns false if the bar hasn't printed yet (caller retries). */
+  async tick(now: number): Promise<boolean> {
+    const limit = this.cfg.params.windowBars + 4;
+    const [lead, ...targets] = await Promise.all([this.cfg.lead, ...this.cfg.targets].map((s) => this.fetch(s, "5m", limit)));
+    const expectedClose = Math.floor(now / BAR_MS) * BAR_MS - 1;
+    const fresh = (cs: readonly Candle[]): boolean => cs.some((c) => c.closeTime === expectedClose);
+    if (!fresh(lead!) || !targets.every(fresh)) return false;
+
+    const holdMs = this.cfg.params.holdBars * BAR_MS;
+    for (let k = 0; k < this.cfg.targets.length; k++) {
+      const symbol = this.cfg.targets[k]!;
+      const candles = targets[k]!;
+      const sig = evaluateFadeSignal(lead!, candles, this.cfg.params, now);
+      if (sig === null) continue;
+      const ledger = this.ledger.read();
+      const intent = { id: `${symbol}@${sig.barClose}`, symbol, bet: sig.bet, stake: this.cfg.risk.stakeUsd, barClose: sig.barClose };
+      const verdict = check(intent, { ...this.cfg.risk, killed: this.killed() }, ledger, now);
+      if (!verdict.ok) {
+        console.log(`[executor] ${symbol} setup at ${hhmm(sig.barClose + 1)} UTC skipped: ${verdict.reason}`);
+        if (verdict.reason !== "already handled this bar" && !verdict.reason.includes("still open")) {
+          await this.notify(symbol, `⛔ ${symbol} fade setup skipped: ${verdict.reason}.`, now);
+        }
+        continue;
+      }
+      const entryPrice = candles[candles.length - 1]?.close ?? sig.signalClose;
+      const entry: LedgerEntry = {
+        id: intent.id, ts: now, symbol, bet: sig.bet, stake: intent.stake, live: verdict.live,
+        entryPrice, settleAt: now + holdMs, venue: verdict.live ? this.venue?.name ?? "none" : "dryrun",
+      };
+      if (verdict.live) {
+        try {
+          if (this.venue === null) throw new Error("no venue configured");
+          this.venue.assertReady();
+          entry.ref = await this.venue.placeBet({ symbol, bet: sig.bet, stakeUsd: intent.stake, holdMin: holdMs / 60_000 });
+        } catch (err) {
+          // Record the bar as handled (stake 0, not live) so a failure is never retried into a late entry.
+          this.ledger.write([...ledger, { ...entry, live: false, stake: 0, venue: `${entry.venue} (failed)` }]);
+          console.error(`[executor] ${symbol} live bet FAILED: ${(err as Error).message}`);
+          await this.notify(symbol, `❗ ${symbol} live bet failed — nothing was placed.\n${(err as Error).message}`, now);
+          continue;
+        }
+      }
+      this.ledger.write([...ledger, entry]);
+      const lateSec = Math.round((now - sig.barClose) / 1000);
+      const head = verdict.live ? `🤖 BOT BET ${symbol} ${sig.bet} $${intent.stake} on ${entry.venue}` : `🧪 DRY RUN: would bet ${symbol} ${sig.bet} $${intent.stake}`;
+      const text =
+        `${head}\n` +
+        `CORE ${(sig.leadPct * 100).toFixed(2)}% and ${symbol} ${(sig.ownPct * 100).toFixed(2)}% over 30m — fading the dump.\n` +
+        `entry ${fmt(entryPrice)} · settles ${hhmm(entry.settleAt)} UTC · ${lateSec}s after the close` +
+        (entry.ref ? `\nref ${entry.ref}` : "");
+      console.log(`[executor] ${text.replace(/\n/g, " | ")}`);
+      await this.notify(symbol, text, now);
+    }
+    await this.settle(now);
+    return true;
+  }
+
+  /** Score positions whose 30 minutes are up, from the last 1m close at or before settle. */
+  async settle(now: number): Promise<number> {
+    const ledger = this.ledger.read();
+    let n = 0;
+    for (const e of ledger) {
+      if (e.result !== undefined || e.stake === 0 || e.settleAt + 90_000 > now) continue;
+      const page = await this.fetch(e.symbol, "1m", 3, e.settleAt);
+      const done = page.filter((c) => c.closeTime < e.settleAt);
+      const px = done[done.length - 1]?.close;
+      if (px === undefined) continue;
+      e.settlePrice = px;
+      e.result = (e.bet === "UP" ? px > e.entryPrice : px < e.entryPrice) ? "won" : "lost";
+      n++;
+      const losses = lossesToday(ledger, now);
+      await this.notify(
+        e.symbol,
+        `${e.result === "won" ? "✅" : "❌"} ${e.live ? "" : "(dry run) "}${e.symbol} ${e.bet} ${e.result}: ${fmt(e.entryPrice)} → ${fmt(px)}` +
+          (e.result === "lost" && losses >= this.cfg.risk.maxLossesPerDay ? `\nDaily loss stop reached (${losses}) — no more bets until 00:00 UTC.` : ""),
+        now
+      );
+    }
+    if (n > 0) this.ledger.write(ledger);
+    return n;
+  }
+
+  status(now: number): string {
+    const ledger = this.ledger.read().filter((e) => e.stake > 0);
+    const settled = ledger.filter((e) => e.result !== undefined);
+    const won = settled.filter((e) => e.result === "won").length;
+    const live = settled.filter((e) => e.live);
+    const liveWon = live.filter((e) => e.result === "won").length;
+    const rate = (w: number, n: number): string => (n === 0 ? "—" : `${((w / n) * 100).toFixed(1)}%`);
+    return [
+      `positions ${ledger.length} · settled ${settled.length} · won ${won} (${rate(won, settled.length)})`,
+      `live: ${live.length} settled, ${rate(liveWon, live.length)} won · staked today $${stakedToday(ledger, now)} · losses today ${lossesToday(ledger, now)}`,
+      `kill switch: ${this.killed() ? "ON" : "off"}`,
+    ].join("\n");
+  }
+
+  async start(forMinutes?: number): Promise<void> {
+    this.running = true;
+    const deadline = forMinutes === undefined ? Infinity : Date.now() + forMinutes * 60_000;
+    while (this.running && Date.now() < deadline) {
+      const wake = (Math.floor(Date.now() / BAR_MS) + 1) * BAR_MS + this.cfg.wakeOffsetSec * 1000;
+      while (this.running && Date.now() < Math.min(wake, deadline)) await sleep(Math.min(1000, wake - Date.now()));
+      if (!this.running || Date.now() >= deadline) break;
+      for (let attempt = 0; attempt < 5 && this.running; attempt++) {
+        try {
+          if (await this.tick(Date.now())) break;
+        } catch (err) {
+          console.error("[executor] tick failed:", (err as Error).message);
+        }
+        await sleep(4000);
+      }
+    }
+  }
+
+  stop(): void {
+    this.running = false;
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, Math.max(0, ms)));
+}

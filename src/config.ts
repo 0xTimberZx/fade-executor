@@ -1,0 +1,79 @@
+import { existsSync } from "node:fs";
+import { DEFAULT_FADE_PARAMS, type FadeParams } from "./signal.js";
+import type { RiskConfig } from "./risk.js";
+
+export type VenueName = "dryrun" | "prdt" | "speedmarkets";
+
+export interface ExecutorConfig {
+  lead: string;
+  targets: string[];
+  params: FadeParams;
+  risk: RiskConfig;
+  venue: VenueName;
+  ledgerPath: string;
+  killFile: string;
+  /** Seconds after each 5m close to wake (the exchange needs a moment to print the bar). */
+  wakeOffsetSec: number;
+  telegram: { token?: string; chatId?: string };
+  onchain: {
+    prdt: { rpcUrl?: string; contract?: string };
+    speed: { rpcUrl?: string; contract?: string };
+    privateKey?: string;
+  };
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): ExecutorConfig {
+  const raw = (k: string): string | undefined => {
+    const v = env[k];
+    return v === undefined || v.trim() === "" ? undefined : v.trim();
+  };
+  const num = (k: string, d: number): number => {
+    const v = raw(k);
+    if (v === undefined) return d;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0) throw new Error(`${k} must be a non-negative number, got "${v}"`);
+    return n;
+  };
+  const killFile = raw("KILL_FILE") ?? "./data/KILL";
+  const venueRaw = (raw("VENUE") ?? "dryrun").toLowerCase();
+  if (venueRaw !== "dryrun" && venueRaw !== "prdt" && venueRaw !== "speedmarkets") {
+    throw new Error(`VENUE must be dryrun, prdt or speedmarkets, got "${venueRaw}"`);
+  }
+  const venue = venueRaw as VenueName;
+  return {
+    lead: (raw("LEAD") ?? "COREUSDT").toUpperCase(),
+    targets: (raw("TARGETS") ?? "BTCUSDT,ETHUSDT").toUpperCase().split(",").map((s) => s.trim()).filter(Boolean),
+    params: { ...DEFAULT_FADE_PARAMS },
+    risk: {
+      // Live only when explicitly "true" AND a real venue is chosen.
+      liveTrading: raw("LIVE_TRADING") === "true" && venue !== "dryrun",
+      killed: raw("KILL_SWITCH") === "1" || existsSync(killFile),
+      stakeUsd: num("STAKE_USD", 2),
+      maxStakePerTrade: num("MAX_STAKE_PER_TRADE", 5),
+      maxStakePerDay: num("MAX_STAKE_PER_DAY", 20),
+      maxLossesPerDay: num("MAX_LOSSES_PER_DAY", 3),
+      maxLateSec: num("MAX_LATE_SEC", 60),
+    },
+    venue,
+    ledgerPath: raw("LEDGER_PATH") ?? "./data/ledger.json",
+    killFile,
+    wakeOffsetSec: num("WAKE_OFFSET_SEC", 3),
+    telegram: { token: raw("TELEGRAM_BOT_TOKEN"), chatId: raw("TELEGRAM_CHAT_ID") },
+    onchain: {
+      prdt: { rpcUrl: raw("PRDT_RPC_URL"), contract: raw("PRDT_CONTRACT") },
+      speed: { rpcUrl: raw("SPEED_RPC_URL"), contract: raw("SPEED_MARKETS_AMM") },
+      privateKey: raw("WALLET_PRIVATE_KEY"),
+    },
+  };
+}
+
+/** A description of the config that is safe to print: no key, no token. */
+export function describe(cfg: ExecutorConfig): string {
+  const r = cfg.risk;
+  return [
+    `mode: ${r.killed ? "KILLED" : r.liveTrading ? `LIVE on ${cfg.venue}` : "DRY RUN"}`,
+    `setup: ${cfg.lead} ≥ ${(cfg.params.leadMovePct * 100).toFixed(2)}% + ${cfg.targets.join("/")} ≥ ${(cfg.params.ownMovePct * 100).toFixed(2)}% dump over 30m → bet UP for 30m`,
+    `stake $${r.stakeUsd} · max $${r.maxStakePerTrade}/trade · $${r.maxStakePerDay}/day · stop after ${r.maxLossesPerDay} losses/day · skip if >${r.maxLateSec}s late`,
+    `wallet key: ${cfg.onchain.privateKey ? "set (hidden)" : "not set"} · telegram: ${cfg.telegram.token && cfg.telegram.chatId ? "on" : "off"}`,
+  ].join("\n");
+}
