@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { evaluateFadeSignal, DEFAULT_FADE_PARAMS } from "./signal.js";
 import { check, type LedgerEntry, type RiskConfig } from "./risk.js";
-import { loadConfig, describe as describeCfg, type ExecutorConfig } from "./config.js";
+import { loadConfig, describe as describeCfg, onlineMessage, type ExecutorConfig } from "./config.js";
 import { Executor, Ledger, type Fetch } from "./executor.js";
 import { AlertDispatcher, type Alert, type AlertChannel } from "./alerts.js";
 import { NotWiredError, type Venue } from "./venues/types.js";
@@ -80,6 +80,16 @@ describe("config", () => {
   it("never prints the key", () => {
     const key = "ab".repeat(32);
     expect(describeCfg(loadConfig({ WALLET_PRIVATE_KEY: key }))).not.toContain(key);
+  });
+
+  it("says it's online, in which mode, and until when — without the key", () => {
+    const key = "cd".repeat(32);
+    const msg = onlineMessage(loadConfig({ WALLET_PRIVATE_KEY: key, TELEGRAM_BOT_TOKEN: "123:abc" }), 200, Date.parse("2026-11-24T18:14:00Z"));
+    expect(msg).toContain("fade-executor online · DRY RUN");
+    expect(msg).toContain("until ~21:34 UTC");
+    expect(msg).not.toContain(key);
+    expect(msg).not.toContain("123:abc");
+    expect(onlineMessage(loadConfig({ KILL_SWITCH: "1" }), undefined)).toContain("KILLED");
   });
 
   it("refuses an unknown venue", () => {

@@ -9,7 +9,7 @@
 import "dotenv/config";
 import { unlinkSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname } from "node:path";
-import { loadConfig, describe } from "./config.js";
+import { loadConfig, describe, onlineMessage } from "./config.js";
 import { AlertDispatcher, ConsoleChannel, TelegramChannel, type AlertChannel } from "./alerts.js";
 import { fetchKlines } from "./feed.js";
 import { Executor, type Fetch } from "./executor.js";
@@ -78,7 +78,13 @@ async function main(): Promise<void> {
   if (cmd === "run") {
     process.on("SIGINT", () => ex.stop());
     process.on("SIGTERM", () => ex.stop());
-    await ex.start(f.get("for") === undefined ? undefined : Number(f.get("for")));
+    const forMin = f.get("for") === undefined ? undefined : Number(f.get("for"));
+    // So you can see on your phone that it's alive, in which mode, without opening GitHub.
+    await dispatcher.dispatch({
+      symbol: "EXECUTOR", timeframeMin: 0, direction: "NONE", confidence: 0, entryPrice: 0,
+      reason: onlineMessage(cfg, forMin), strategy: "fade-executor", live: cfg.risk.liveTrading, ts: Date.now(), kind: "info",
+    });
+    await ex.start(forMin);
     console.log("\n" + ex.status(Date.now()));
     return;
   }
