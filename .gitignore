@@ -1,0 +1,7 @@
+node_modules/
+# Secrets live ONLY here (or in GitHub secrets). Never commit them.
+.env
+.env.*
+!.env.example
+# Runtime state: ledger, kill file.
+data/

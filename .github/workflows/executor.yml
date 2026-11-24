@@ -1,0 +1,83 @@
+name: Executor
+
+# Runs the executor loop in back-to-back ~3h20m jobs (a 5-minute cron arrives
+# too late for this trade: the edge is in entering at the 5m close).
+#
+# DRY RUN unless BOTH repository Variables are set: LIVE_TRADING=true and
+# VENUE=prdt|speedmarkets. The wallet key is passed only in that case.
+#
+# Start: Actions → Executor → Run workflow.
+# Stop now: cancel the running job (a cancelled job starts no successor).
+# Keep stopped: set the Variable KILL_SWITCH=1 (checked when each job starts).
+
+on:
+  workflow_dispatch:
+    inputs:
+      failures: { description: "Internal: consecutive failed jobs so far", required: false, default: "0" }
+
+permissions:
+  contents: read
+  actions: write # lets the job start its own successor
+
+concurrency:
+  group: executor
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 230
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Restore ledger
+        uses: actions/cache/restore@v4
+        with:
+          path: data/ledger.json
+          key: executor-ledger-${{ github.run_id }}
+          restore-keys: |
+            executor-ledger-
+      - run: npm ci
+      - name: Run
+        id: run
+        env:
+          FEED_SOURCE: okx
+          FEED_FALLBACKS: bybit
+          LIVE_TRADING: ${{ vars.LIVE_TRADING }}
+          VENUE: ${{ vars.VENUE }}
+          KILL_SWITCH: ${{ vars.KILL_SWITCH }}
+          STAKE_USD: ${{ vars.STAKE_USD }}
+          MAX_STAKE_PER_TRADE: ${{ vars.MAX_STAKE_PER_TRADE }}
+          MAX_STAKE_PER_DAY: ${{ vars.MAX_STAKE_PER_DAY }}
+          MAX_LOSSES_PER_DAY: ${{ vars.MAX_LOSSES_PER_DAY }}
+          PRDT_RPC_URL: ${{ vars.PRDT_RPC_URL }}
+          PRDT_CONTRACT: ${{ vars.PRDT_CONTRACT }}
+          SPEED_RPC_URL: ${{ vars.SPEED_RPC_URL }}
+          SPEED_MARKETS_AMM: ${{ vars.SPEED_MARKETS_AMM }}
+          # The key reaches the process only when live trading is switched on.
+          WALLET_PRIVATE_KEY: ${{ vars.LIVE_TRADING == 'true' && secrets.WALLET_PRIVATE_KEY || '' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: npm run run -- --for 200
+      - name: Save ledger
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/ledger.json
+          key: executor-ledger-${{ github.run_id }}
+      - name: Start the next job
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_OUTCOME: ${{ steps.run.outcome }}
+          FAILURES: ${{ github.event.inputs.failures || '0' }}
+        run: |
+          if [ "$RUN_OUTCOME" = "success" ]; then next=0; else
+            next=$((FAILURES + 1))
+            if [ "$next" -ge 3 ]; then echo "::error::Executor failed $next times in a row - not restarting."; exit 1; fi
+            sleep 120
+          fi
+          gh workflow run executor.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f failures="$next"
