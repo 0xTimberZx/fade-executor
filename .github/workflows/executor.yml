@@ -4,7 +4,10 @@ name: Executor
 # too late for this trade: the edge is in entering at the 5m close).
 #
 # DRY RUN unless BOTH repository Variables are set: LIVE_TRADING=true and
-# VENUE=prdt|speedmarkets. The wallet key is passed only in that case.
+# VENUE=prdt|speedmarkets. The wallet key is passed only in that case. Even
+# then it stays a dry run until the live gate passes: 50+ settled calls whose
+# 95% floor beats the 52.6% breakeven (GATE_MIN_CALLS can raise the 50).
+# Setups at the NY open (weekdays 09:00–10:30 ET) are skipped; SKIP_NY_OPEN=off.
 #
 # Start: Actions → Executor → Run workflow.
 # Stop now: cancel the running job (a cancelled job starts no successor).
@@ -53,6 +56,8 @@ jobs:
           MAX_STAKE_PER_TRADE: ${{ vars.MAX_STAKE_PER_TRADE }}
           MAX_STAKE_PER_DAY: ${{ vars.MAX_STAKE_PER_DAY }}
           MAX_LOSSES_PER_DAY: ${{ vars.MAX_LOSSES_PER_DAY }}
+          GATE_MIN_CALLS: ${{ vars.GATE_MIN_CALLS }}
+          SKIP_NY_OPEN: ${{ vars.SKIP_NY_OPEN }}
           PRDT_RPC_URL: ${{ vars.PRDT_RPC_URL }}
           PRDT_CONTRACT: ${{ vars.PRDT_CONTRACT }}
           SPEED_RPC_URL: ${{ vars.SPEED_RPC_URL }}

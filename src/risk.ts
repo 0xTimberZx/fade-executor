@@ -17,6 +17,60 @@ export interface RiskConfig {
   maxLossesPerDay: number;
   /** Skip a signal found later than this after its bar closed (the edge is in the close). */
   maxLateSec: number;
+  /**
+   * Live only once the executor's own settled record (dry run included) has at
+   * least `minCalls` calls AND its 95% Wilson floor beats `breakeven`. Below
+   * that the bot keeps dry-running, whatever LIVE_TRADING says.
+   */
+  gate?: { minCalls: number; breakeven: number };
+  /** Skip setups at the NY open (weekdays 09:00–10:30 New York): ~breakeven in testing. */
+  skipNyOpen?: boolean;
+}
+
+/** 95% Wilson lower bound on a win rate. */
+export function wilsonLower(wins: number, n: number, z = 1.96): number {
+  if (n === 0) return 0;
+  const p = wins / n;
+  const d = 1 + (z * z) / n;
+  const c = p + (z * z) / (2 * n);
+  const m = z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n));
+  return (c - m) / d;
+}
+
+export interface GateStatus {
+  passed: boolean;
+  settled: number;
+  wins: number;
+  floor: number;
+  minCalls: number;
+  breakeven: number;
+}
+
+/** Has the executor's own record earned live trading? */
+export function gateStatus(ledger: readonly LedgerEntry[], gate: { minCalls: number; breakeven: number }): GateStatus {
+  const settled = ledger.filter((e) => e.stake > 0 && e.result !== undefined);
+  const wins = settled.filter((e) => e.result === "won").length;
+  const floor = wilsonLower(wins, settled.length);
+  return { passed: settled.length >= gate.minCalls && floor > gate.breakeven, settled: settled.length, wins, floor, ...gate };
+}
+
+export function describeGate(g: GateStatus): string {
+  const rate = g.settled === 0 ? "—" : `${((g.wins / g.settled) * 100).toFixed(1)}%`;
+  return (
+    `live gate: ${g.passed ? "PASSED" : "not yet"} · ${g.settled}/${g.minCalls} settled · won ${rate} · ` +
+    `95% floor ${(g.floor * 100).toFixed(1)}% vs ${(g.breakeven * 100).toFixed(1)}% needed`
+  );
+}
+
+/** Weekdays 09:00–10:30 in New York (DST-aware). */
+export function inNyOpen(t: number): boolean {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date(t));
+  const get = (k: string): string => parts.find((p) => p.type === k)?.value ?? "";
+  if (get("weekday") === "Sat" || get("weekday") === "Sun") return false;
+  const min = Number(get("hour")) * 60 + Number(get("minute"));
+  return min >= 9 * 60 && min < 10 * 60 + 30;
 }
 
 export interface LedgerEntry {
@@ -68,7 +122,14 @@ export function check(intent: Intent, cfg: RiskConfig, ledger: readonly LedgerEn
   if (lateSec > cfg.maxLateSec) return { ok: false, reason: `signal is ${Math.round(lateSec)}s old (max ${cfg.maxLateSec}s): too late to be the tested trade` };
   if (lossesToday(ledger, now) >= cfg.maxLossesPerDay) return { ok: false, reason: `${cfg.maxLossesPerDay} losses today: stopped until 00:00 UTC` };
   if (!(intent.stake > 0)) return { ok: false, reason: "stake must be positive" };
+  // Dry runs skip it too, so the dry-run record is the record of what would go live.
+  if (cfg.skipNyOpen === true && inNyOpen(now)) return { ok: false, reason: "NY open window (09:00–10:30 ET): about breakeven in testing" };
   if (!cfg.liveTrading) return { ok: true, live: false };
+  if (cfg.gate !== undefined) {
+    const g = gateStatus(ledger, cfg.gate);
+    // Not a refusal: keep recording dry-run picks until the record earns it.
+    if (!g.passed) return { ok: true, live: false };
+  }
   if (intent.stake > cfg.maxStakePerTrade) return { ok: false, reason: `stake ${intent.stake} is over MAX_STAKE_PER_TRADE ${cfg.maxStakePerTrade}` };
   if (stakedToday(ledger, now) + intent.stake > cfg.maxStakePerDay) {
     return { ok: false, reason: `MAX_STAKE_PER_DAY ${cfg.maxStakePerDay} would be exceeded` };
