@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { evaluateFadeSignal, DEFAULT_FADE_PARAMS } from "./signal.js";
-import { check, type LedgerEntry, type RiskConfig } from "./risk.js";
+import { check, gateStatus, inNyOpen, wilsonLower, type LedgerEntry, type RiskConfig } from "./risk.js";
 import { loadConfig, describe as describeCfg, onlineMessage, type ExecutorConfig } from "./config.js";
 import { Executor, Ledger, type Fetch } from "./executor.js";
 import { AlertDispatcher, type Alert, type AlertChannel } from "./alerts.js";
@@ -147,7 +147,7 @@ describe("executor", () => {
 
   it("goes live only through the venue, and a failed live bet places nothing and is not retried", async () => {
     const t = setup(
-      { risk: { ...loadConfig({}).risk, liveTrading: true } },
+      { risk: { ...loadConfig({}).risk, liveTrading: true, gate: undefined } },
       new PrdtVenue({ rpcUrl: "https://rpc.example", privateKey: "ab".repeat(32), contract: "0x" + "1".repeat(40) })
     );
     await t.ex.tick(t.now());
@@ -163,5 +163,54 @@ describe("executor", () => {
     const v = new PrdtVenue({ rpcUrl: undefined, privateKey: undefined, contract: undefined });
     expect(() => v.assertReady()).toThrow(/PRDT_RPC_URL.*WALLET_PRIVATE_KEY.*PRDT_CONTRACT/);
     await expect(v.placeBet({ symbol: "BTCUSDT", bet: "UP", stakeUsd: 1, holdMin: 30 })).rejects.toBeInstanceOf(NotWiredError);
+  });
+});
+
+describe("live gate, NY open and hold", () => {
+  const intent = { id: "BTCUSDT@1", symbol: "BTCUSDT", bet: "UP" as const, stake: 2, barClose: 1_000_000 };
+  const now = 1_010_000;
+  const gate = { minCalls: 50, breakeven: 0.526 };
+  const settled = (wins: number, losses: number): LedgerEntry[] =>
+    Array.from({ length: wins + losses }, (_, i) => ({
+      id: `s${i}`, ts: 0, symbol: "ETHUSDT", bet: "UP" as const, stake: 2, live: false, entryPrice: 1,
+      settleAt: -86_400_000, venue: "dryrun", result: i < wins ? ("won" as const) : ("lost" as const),
+    }));
+
+  it("computes the Wilson floor", () => {
+    expect(wilsonLower(0, 0)).toBe(0);
+    expect(wilsonLower(31, 55)).toBeCloseTo(0.433, 2); // the live fade record today
+  });
+
+  it("stays a dry run until 50+ settled calls have a floor above breakeven", () => {
+    const live = { ...RISK, liveTrading: true, gate };
+    expect(check(intent, live, [], now)).toEqual({ ok: true, live: false });
+    expect(check(intent, live, settled(31, 24), now)).toEqual({ ok: true, live: false }); // 56% but floor 43%
+    expect(gateStatus(settled(31, 24), gate)).toMatchObject({ passed: false, settled: 55 });
+    const strong = settled(240, 160); // 60% over 400: floor ~55%
+    expect(gateStatus(strong, gate).passed).toBe(true);
+    expect(check(intent, live, strong, now)).toEqual({ ok: true, live: true });
+  });
+
+  it("a gate can only be raised from the environment, never lowered", () => {
+    expect(loadConfig({ GATE_MIN_CALLS: "10" }).risk.gate).toEqual(gate);
+    expect(loadConfig({ GATE_MIN_CALLS: "200" }).risk.gate?.minCalls).toBe(200);
+  });
+
+  it("skips the NY open on weekdays, in winter and summer time", () => {
+    expect(inNyOpen(Date.parse("2026-11-25T14:30:00Z"))).toBe(true); // Wed 09:30 EST
+    expect(inNyOpen(Date.parse("2026-11-25T15:30:00Z"))).toBe(false); // 10:30 EST
+    expect(inNyOpen(Date.parse("2026-07-15T13:15:00Z"))).toBe(true); // Wed 09:15 EDT
+    expect(inNyOpen(Date.parse("2026-11-28T14:30:00Z"))).toBe(false); // Saturday
+    const t = Date.parse("2026-11-25T14:30:00Z");
+    const v = check({ ...intent, barClose: t - 5_000 }, { ...RISK, skipNyOpen: true }, [], t);
+    expect(v).toMatchObject({ ok: false });
+    expect(check({ ...intent, barClose: t - 5_000 }, { ...RISK, skipNyOpen: false }, [], t)).toEqual({ ok: true, live: false });
+  });
+
+  it("describes the rules and the gate in the config summary, without the key", () => {
+    const text = describeCfg(loadConfig({ LIVE_TRADING: "true", VENUE: "speedmarkets" }));
+    expect(text).toContain("once the live gate passes");
+    expect(text).toContain("30-minute bets only");
+    expect(text).toContain("skips the NY open");
   });
 });

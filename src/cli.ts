@@ -82,7 +82,7 @@ async function main(): Promise<void> {
     // So you can see on your phone that it's alive, in which mode, without opening GitHub.
     await dispatcher.dispatch({
       symbol: "EXECUTOR", timeframeMin: 0, direction: "NONE", confidence: 0, entryPrice: 0,
-      reason: onlineMessage(cfg, forMin), strategy: "fade-executor", live: cfg.risk.liveTrading, ts: Date.now(), kind: "info",
+      reason: onlineMessage(cfg, forMin) + (ex.gateLine() ? `\n${ex.gateLine()}` : ""), strategy: "fade-executor", live: cfg.risk.liveTrading, ts: Date.now(), kind: "info",
     });
     await ex.start(forMin);
     console.log("\n" + ex.status(Date.now()));

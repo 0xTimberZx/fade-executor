@@ -9,7 +9,7 @@ import type { Candle, Interval } from "./feed.js";
 import type { AlertDispatcher } from "./alerts.js";
 import type { ExecutorConfig } from "./config.js";
 import { evaluateFadeSignal } from "./signal.js";
-import { check, lossesToday, stakedToday, type LedgerEntry } from "./risk.js";
+import { check, describeGate, gateStatus, lossesToday, stakedToday, type LedgerEntry } from "./risk.js";
 import type { Venue } from "./venues/types.js";
 
 export type Fetch = (symbol: string, interval: Interval, limit: number, endTime?: number) => Promise<Candle[]>;
@@ -91,6 +91,8 @@ export class Executor {
       if (verdict.live) {
         try {
           if (this.venue === null) throw new Error("no venue configured");
+          // The tested edge is a 30-minute hold; at 15 minutes it is below breakeven.
+          if (holdMs !== 30 * 60_000) throw new Error(`hold is ${holdMs / 60_000} min: only 30-minute bets are allowed`);
           this.venue.assertReady();
           entry.ref = await this.venue.placeBet({ symbol, bet: sig.bet, stakeUsd: intent.stake, holdMin: holdMs / 60_000 });
         } catch (err) {
@@ -103,7 +105,10 @@ export class Executor {
       }
       this.ledger.write([...ledger, entry]);
       const lateSec = Math.round((now - sig.barClose) / 1000);
-      const head = verdict.live ? `🤖 BOT BET ${symbol} ${sig.bet} $${intent.stake} on ${entry.venue}` : `🧪 DRY RUN: would bet ${symbol} ${sig.bet} $${intent.stake}`;
+      const gated = this.cfg.risk.liveTrading && !verdict.live && this.cfg.risk.gate !== undefined;
+      const head = verdict.live
+        ? `🤖 BOT BET ${symbol} ${sig.bet} $${intent.stake} on ${entry.venue}`
+        : `🧪 DRY RUN${gated ? " (live gate not passed yet)" : ""}: would bet ${symbol} ${sig.bet} $${intent.stake}`;
       const text =
         `${head}\n` +
         `CORE ${(sig.leadPct * 100).toFixed(2)}% and ${symbol} ${(sig.ownPct * 100).toFixed(2)}% over 30m — fading the dump.\n` +
@@ -152,7 +157,13 @@ export class Executor {
       `positions ${ledger.length} · settled ${settled.length} · won ${won} (${rate(won, settled.length)})`,
       `live: ${live.length} settled, ${rate(liveWon, live.length)} won · staked today $${stakedToday(ledger, now)} · losses today ${lossesToday(ledger, now)}`,
       `kill switch: ${this.killed() ? "ON" : "off"}`,
+      ...(this.cfg.risk.gate ? [describeGate(gateStatus(ledger, this.cfg.risk.gate))] : []),
     ].join("\n");
+  }
+
+  /** One line on whether the record has earned live trading, or null without a gate. */
+  gateLine(): string | null {
+    return this.cfg.risk.gate ? describeGate(gateStatus(this.ledger.read(), this.cfg.risk.gate)) : null;
   }
 
   async start(forMinutes?: number): Promise<void> {

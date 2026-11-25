@@ -53,6 +53,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ExecutorConfig
       maxStakePerDay: num("MAX_STAKE_PER_DAY", 20),
       maxLossesPerDay: num("MAX_LOSSES_PER_DAY", 3),
       maxLateSec: num("MAX_LATE_SEC", 60),
+      // The agreed standard before real money: 50+ settled calls, 95% floor above
+      // the 52.6% breakeven of a 1.9x payout.
+      gate: { minCalls: Math.max(50, num("GATE_MIN_CALLS", 50)), breakeven: 0.526 },
+      skipNyOpen: (raw("SKIP_NY_OPEN") ?? "on").toLowerCase() !== "off",
     },
     venue,
     ledgerPath: raw("LEDGER_PATH") ?? "./data/ledger.json",
@@ -71,9 +75,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ExecutorConfig
 export function describe(cfg: ExecutorConfig): string {
   const r = cfg.risk;
   return [
-    `mode: ${r.killed ? "KILLED" : r.liveTrading ? `LIVE on ${cfg.venue}` : "DRY RUN"}`,
+    `mode: ${r.killed ? "KILLED" : r.liveTrading ? `LIVE on ${cfg.venue} once the live gate passes (dry run until then)` : "DRY RUN"}`,
     `setup: ${cfg.lead} ≥ ${(cfg.params.leadMovePct * 100).toFixed(2)}% + ${cfg.targets.join("/")} ≥ ${(cfg.params.ownMovePct * 100).toFixed(2)}% dump over 30m → bet UP for 30m`,
     `stake $${r.stakeUsd} · max $${r.maxStakePerTrade}/trade · $${r.maxStakePerDay}/day · stop after ${r.maxLossesPerDay} losses/day · skip if >${r.maxLateSec}s late`,
+    `rules: 30-minute bets only · ${r.skipNyOpen ? "skips the NY open (09:00–10:30 ET)" : "trades the NY open"}` +
+      (r.gate ? ` · live needs ${r.gate.minCalls}+ settled calls with a 95% floor above ${(r.gate.breakeven * 100).toFixed(1)}%` : ""),
     `wallet key: ${cfg.onchain.privateKey ? "set (hidden)" : "not set"} · telegram: ${cfg.telegram.token && cfg.telegram.chatId ? "on" : "off"}`,
   ].join("\n");
 }
@@ -81,7 +87,7 @@ export function describe(cfg: ExecutorConfig): string {
 /** The one-line "I'm alive" ping sent when a run starts. No key, no token. */
 export function onlineMessage(cfg: ExecutorConfig, forMinutes: number | undefined, now = Date.now()): string {
   const r = cfg.risk;
-  const mode = r.killed ? "KILLED — no bets" : r.liveTrading ? `LIVE on ${cfg.venue}` : "DRY RUN";
+  const mode = r.killed ? "KILLED — no bets" : r.liveTrading ? `LIVE on ${cfg.venue} (after the live gate)` : "DRY RUN";
   const until =
     forMinutes === undefined ? "until stopped" : `until ~${new Date(now + forMinutes * 60_000).toISOString().slice(11, 16)} UTC, then the next job takes over`;
   return (

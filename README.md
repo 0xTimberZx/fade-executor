@@ -43,6 +43,9 @@ entering 5 minutes late was roughly breakeven.
 | Max per UTC day | $20 | `MAX_STAKE_PER_DAY` |
 | Stop for the day after N losses | 3 | `MAX_LOSSES_PER_DAY` |
 | Skip a late signal | 60s | `MAX_LATE_SEC` |
+| Live gate: stay dry until the record earns it | 50+ settled, 95% floor > 52.6% | `GATE_MIN_CALLS` (can only raise it) |
+| Skip the NY open (weekdays 09:00–10:30 ET; ~breakeven in testing) | on | `SKIP_NY_OPEN=off` |
+| Hold | 30 minutes only (15 min tested below breakeven) | fixed |
 
 A live bet that fails places nothing and is marked handled, so it can never be
 retried into a late entry. Every position is scored from price after its 30
