@@ -89,7 +89,7 @@ export function onlineMessage(cfg: ExecutorConfig, forMinutes: number | undefine
   const r = cfg.risk;
   const mode = r.killed ? "KILLED — no bets" : r.liveTrading ? `LIVE on ${cfg.venue} (after the live gate)` : "DRY RUN";
   const until =
-    forMinutes === undefined ? "until stopped" : `until ~${new Date(now + forMinutes * 60_000).toISOString().slice(11, 16)} UTC, then the next job takes over`;
+    forMinutes === undefined ? "until stopped" : `until ~${new Date(now + forMinutes * 60_000).toISOString().slice(11, 16)} UTC`;
   return (
     `🟢 fade-executor online · ${mode}\n` +
     `watching ${cfg.targets.join("/")} with ${cfg.lead} · $${r.stakeUsd}/bet · max $${r.maxStakePerDay}/day · stop after ${r.maxLossesPerDay} losses\n` +
