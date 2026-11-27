@@ -21,8 +21,10 @@ npm run kill / npm run unkill
 npm run test:telegram
 ```
 
-Unattended: **Actions → Executor → Run workflow** runs back-to-back ~3h20m jobs,
-the same way PeeperBot's fade watch does. Cancel the running job to stop it.
+On GitHub: **Actions → Executor → Run workflow** runs one job (60 minutes by
+default, at most 200). It does not restart itself: this repo is private, so its
+minutes count against the account's 2,000 included minutes. For an always-on
+executor, run `npm run run` on a host you control.
 
 ## The setup (unchanged from the backtest)
 
