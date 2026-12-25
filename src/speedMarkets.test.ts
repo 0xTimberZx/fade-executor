@@ -43,7 +43,7 @@ describe("speed markets venue", () => {
 
   it("approves exactly the cost, queues a 30m request with default USDC, and returns the opened market", async () => {
     const { clients, writes } = fakeChain();
-    const v = new SpeedMarketsVenue({ privateKey: KEY, pollMs: 0 }, clients);
+    const v = new SpeedMarketsVenue({ privateKey: KEY, pollMs: 0, wallet: ME }, clients);
     const ref = await v.placeBet({ symbol: "BTCUSDT", bet: "DOWN", stakeUsd: 3, holdMin: 30, price: 87_654.32 });
     expect(ref).toContain(MARKET);
     expect(writes.map((w) => w.fn)).toEqual(["approve", "addPendingSpeedMarket"]);
@@ -56,14 +56,16 @@ describe("speed markets venue", () => {
   });
 
   it("refuses: wrong AMM, 15m, too little USDC, buy-in under minimum, fees too high, and says when the keeper didn't open it", async () => {
-    expect(() => new SpeedMarketsVenue({ privateKey: KEY, contract: "0x" + "12".repeat(20) }).assertReady()).toThrow(/verified/);
+    expect(() => new SpeedMarketsVenue({ privateKey: KEY, wallet: ME, contract: "0x" + "12".repeat(20) }).assertReady()).toThrow(/verified/);
     expect(() => new SpeedMarketsVenue({}).assertReady()).toThrow(/WALLET_PRIVATE_KEY/);
+    expect(() => new SpeedMarketsVenue({ privateKey: KEY }).assertReady()).toThrow(/WALLET_ADDRESS/);
+    expect(() => new SpeedMarketsVenue({ privateKey: KEY, wallet: "0x" + "12".repeat(20) }).assertReady()).toThrow(/not WALLET_ADDRESS.*refusing/);
     const bet = { symbol: "BTCUSDT", bet: "UP" as const, stakeUsd: 3, holdMin: 30, price: 1 };
-    await expect(new SpeedMarketsVenue({ privateKey: KEY, pollMs: 0 }, fakeChain().clients).placeBet({ ...bet, holdMin: 15 })).rejects.toThrow(/30-minute/);
-    await expect(new SpeedMarketsVenue({ privateKey: KEY, pollMs: 0 }, fakeChain({ balance: 1_000_000n }).clients).placeBet(bet)).rejects.toThrow(/wallet has/);
-    await expect(new SpeedMarketsVenue({ privateKey: KEY, pollMs: 0 }, fakeChain().clients).placeBet({ ...bet, stakeUsd: 2 })).rejects.toThrow(/minimum/);
-    await expect(new SpeedMarketsVenue({ privateKey: KEY, pollMs: 0 }, fakeChain({ lp: 200_000_000_000_000_000n }).clients).placeBet(bet)).rejects.toThrow(/breakeven/);
-    await expect(new SpeedMarketsVenue({ privateKey: KEY, pollMs: 0 }, fakeChain({ opened: false }).clients).placeBet(bet)).rejects.toThrow(/no USDC was taken/);
+    await expect(new SpeedMarketsVenue({ privateKey: KEY, pollMs: 0, wallet: ME }, fakeChain().clients).placeBet({ ...bet, holdMin: 15 })).rejects.toThrow(/30-minute/);
+    await expect(new SpeedMarketsVenue({ privateKey: KEY, pollMs: 0, wallet: ME }, fakeChain({ balance: 1_000_000n }).clients).placeBet(bet)).rejects.toThrow(/wallet has/);
+    await expect(new SpeedMarketsVenue({ privateKey: KEY, pollMs: 0, wallet: ME }, fakeChain().clients).placeBet({ ...bet, stakeUsd: 2 })).rejects.toThrow(/minimum/);
+    await expect(new SpeedMarketsVenue({ privateKey: KEY, pollMs: 0, wallet: ME }, fakeChain({ lp: 200_000_000_000_000_000n }).clients).placeBet(bet)).rejects.toThrow(/breakeven/);
+    await expect(new SpeedMarketsVenue({ privateKey: KEY, pollMs: 0, wallet: ME }, fakeChain({ opened: false }).clients).placeBet(bet)).rejects.toThrow(/no USDC was taken/);
   });
 
   it("gate: Speed Markets breakeven is 56.7%, and GATE_RECORD adds the fade watch record", () => {

@@ -60,6 +60,8 @@ export interface SpeedConfig {
   /** AMM address; defaults to the verified one above. */
   contract?: string;
   privateKey?: string;
+  /** The wallet the key must belong to (WALLET_ADDRESS); refuses on a mismatch. */
+  wallet?: string;
   /** Refuse if the live cost puts breakeven above this (default 0.58). */
   maxBreakeven?: number;
   /** Strike slippage accepted by the request (default 1%; the contract's minimum is 0.1%). */
@@ -98,7 +100,15 @@ export class SpeedMarketsVenue implements Venue {
     else if (!/^(0x)?[0-9a-fA-F]{64}$/.test(this.cfg.privateKey)) m.push("WALLET_PRIVATE_KEY (not a 32-byte hex key)");
     if (this.cfg.contract && !/^0x[0-9a-fA-F]{40}$/.test(this.cfg.contract)) m.push("SPEED_MARKETS_AMM (not an address)");
     if (this.cfg.contract && this.cfg.contract.toLowerCase() !== SPEED_AMM.toLowerCase()) m.push(`SPEED_MARKETS_AMM (only the verified ${SPEED_AMM} is allowed)`);
+    if (!this.cfg.wallet || !/^0x[0-9a-fA-F]{40}$/.test(this.cfg.wallet)) m.push("WALLET_ADDRESS (the fade wallet's public address)");
     if (m.length > 0) throw new Error(`speedmarkets: missing ${m.join(", ")}`);
+    if (!this.clients) {
+      const key = (this.cfg.privateKey!.startsWith("0x") ? this.cfg.privateKey! : `0x${this.cfg.privateKey!}`) as Hex;
+      const derived = privateKeyToAccount(key).address;
+      if (derived.toLowerCase() !== this.cfg.wallet!.toLowerCase()) {
+        throw new Error(`speedmarkets: WALLET_PRIVATE_KEY is for ${derived}, not WALLET_ADDRESS ${this.cfg.wallet}: refusing`);
+      }
+    }
   }
 
   private connect(): { pub: PublicClient; wallet: WalletClient; account: Address } {

@@ -19,6 +19,7 @@ export interface ExecutorConfig {
     prdt: { rpcUrl?: string; contract?: string };
     speed: { rpcUrl?: string; contract?: string; maxBreakeven?: number };
     privateKey?: string;
+    wallet?: string;
   };
 }
 
@@ -78,6 +79,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ExecutorConfig
       prdt: { rpcUrl: raw("PRDT_RPC_URL"), contract: raw("PRDT_CONTRACT") },
       speed: { rpcUrl: raw("SPEED_RPC_URL"), contract: raw("SPEED_MARKETS_AMM"), maxBreakeven: raw("SPEED_MAX_BREAKEVEN") ? num("SPEED_MAX_BREAKEVEN", 0.58) : undefined },
       privateKey: raw("WALLET_PRIVATE_KEY"),
+      wallet: raw("WALLET_ADDRESS"),
     },
   };
 }
@@ -91,7 +93,7 @@ export function describe(cfg: ExecutorConfig): string {
     `stake $${r.stakeUsd} · max $${r.maxStakePerTrade}/trade · $${r.maxStakePerDay}/day · stop after ${r.maxLossesPerDay} losses/day · skip if >${r.maxLateSec}s late`,
     `rules: 30-minute bets only · ${r.skipNyOpen ? "skips the NY open (09:00–10:30 ET)" : "trades the NY open"}` +
       (r.gate ? ` · live needs ${r.gate.minCalls}+ settled calls with a 95% floor above ${(r.gate.breakeven * 100).toFixed(1)}%` : ""),
-    `wallet key: ${cfg.onchain.privateKey ? "set (hidden)" : "not set"} · telegram: ${cfg.telegram.token && cfg.telegram.chatId ? "on" : "off"}`,
+    `wallet: ${cfg.onchain.wallet ?? "WALLET_ADDRESS not set"} · key: ${cfg.onchain.privateKey ? "set (hidden)" : "not set"} · telegram: ${cfg.telegram.token && cfg.telegram.chatId ? "on" : "off"}`,
   ].join("\n");
 }
 
