@@ -64,7 +64,7 @@ async function main(): Promise<void> {
 
   const onchain = (o: { rpcUrl?: string; contract?: string }) => ({ rpcUrl: o.rpcUrl, contract: o.contract, privateKey: cfg.onchain.privateKey });
   const venue: Venue | null =
-    cfg.venue === "prdt" ? new PrdtVenue(onchain(cfg.onchain.prdt)) : cfg.venue === "speedmarkets" ? new SpeedMarketsVenue({ ...onchain(cfg.onchain.speed), maxBreakeven: cfg.onchain.speed.maxBreakeven }) : null;
+    cfg.venue === "prdt" ? new PrdtVenue(onchain(cfg.onchain.prdt)) : cfg.venue === "speedmarkets" ? new SpeedMarketsVenue({ ...onchain(cfg.onchain.speed), maxBreakeven: cfg.onchain.speed.maxBreakeven, wallet: cfg.onchain.wallet }) : null;
   // Refuse to start live with a half-configured venue.
   if (cfg.risk.liveTrading) venue!.assertReady();
 

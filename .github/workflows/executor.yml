@@ -69,6 +69,7 @@ jobs:
           SPEED_MARKETS_AMM: ${{ vars.SPEED_MARKETS_AMM }}
           SPEED_MAX_BREAKEVEN: ${{ vars.SPEED_MAX_BREAKEVEN }}
           GATE_RECORD: ${{ vars.GATE_RECORD }}
+          WALLET_ADDRESS: ${{ vars.WALLET_ADDRESS }}
           TESTBET: ${{ github.event.inputs.testbet }}
           # The key reaches the process only when live trading is switched on.
           WALLET_PRIVATE_KEY: ${{ vars.LIVE_TRADING == 'true' && secrets.WALLET_PRIVATE_KEY || '' }}

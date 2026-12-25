@@ -76,7 +76,9 @@ Do not skip steps.
 3. **The key is only a secret:** `WALLET_PRIVATE_KEY` in GitHub secrets (or a
    gitignored `.env`). Never commit it, paste it in chat, or screenshot it. The
    workflow passes it only when `LIVE_TRADING` is `true`.
-4. **Switch on:** repository Variables `LIVE_TRADING=true`, `VENUE=speedmarkets`.
+4. **Switch on:** repository Variables `LIVE_TRADING=true`, `VENUE=speedmarkets`,
+   and `WALLET_ADDRESS` = the fade wallet's public address. The bot refuses to
+   bet if the key belongs to any other wallet.
 5. **One test bet by hand:** Actions → Executor → Run workflow, `testbet` =
    `BTCUSDT UP 3`. It places one real 30-minute bet (skipping the gate, not the
    caps or kill switch) and messages you the market address. Check it on
