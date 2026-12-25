@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Live executor for the CORE + BTC/ETH joint-dump fade. Dry run by default; capped and kill-switched.",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "run": "tsx src/cli.ts run",
     "once": "tsx src/cli.ts once",
@@ -16,7 +18,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "dotenv": "^16.4.5"
+    "dotenv": "^16.4.5",
+    "viem": "^2.58.15"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",

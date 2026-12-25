@@ -17,7 +17,7 @@ export interface ExecutorConfig {
   telegram: { token?: string; chatId?: string };
   onchain: {
     prdt: { rpcUrl?: string; contract?: string };
-    speed: { rpcUrl?: string; contract?: string };
+    speed: { rpcUrl?: string; contract?: string; maxBreakeven?: number };
     privateKey?: string;
   };
 }
@@ -40,6 +40,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ExecutorConfig
     throw new Error(`VENUE must be dryrun, prdt or speedmarkets, got "${venueRaw}"`);
   }
   const venue = venueRaw as VenueName;
+  // Breakeven at each venue's real payout: Speed Markets ~1.76x after its ~13.5% fees
+  // on a 30-minute bet (read from the contract 2026-12-25), PRDT Pro 1.85x.
+  const breakeven = venue === "speedmarkets" ? 0.567 : venue === "prdt" ? 0.541 : 0.526;
+  const rec = raw("GATE_RECORD");
+  let seed: { wins: number; settled: number } | undefined;
+  if (rec !== undefined) {
+    const m = /^(\d+)\s*\/\s*(\d+)$/.exec(rec);
+    if (m === null || Number(m[1]) > Number(m[2])) throw new Error(`GATE_RECORD must be "wins/settled" from the fade watch report, got "${rec}"`);
+    seed = { wins: Number(m[1]), settled: Number(m[2]) };
+  }
   return {
     lead: (raw("LEAD") ?? "COREUSDT").toUpperCase(),
     targets: (raw("TARGETS") ?? "BTCUSDT,ETHUSDT").toUpperCase().split(",").map((s) => s.trim()).filter(Boolean),
@@ -48,14 +58,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ExecutorConfig
       // Live only when explicitly "true" AND a real venue is chosen.
       liveTrading: raw("LIVE_TRADING") === "true" && venue !== "dryrun",
       killed: raw("KILL_SWITCH") === "1" || existsSync(killFile),
-      stakeUsd: num("STAKE_USD", 2),
+      // Speed Markets needs a buy-in of at least $1.80 after ~13.5% fees: about $2.05 spent.
+      stakeUsd: num("STAKE_USD", venue === "speedmarkets" ? 3 : 2),
       maxStakePerTrade: num("MAX_STAKE_PER_TRADE", 5),
       maxStakePerDay: num("MAX_STAKE_PER_DAY", 20),
       maxLossesPerDay: num("MAX_LOSSES_PER_DAY", 3),
       maxLateSec: num("MAX_LATE_SEC", 60),
       // The agreed standard before real money: 50+ settled calls, 95% floor above
-      // the 52.6% breakeven of a 1.9x payout.
-      gate: { minCalls: Math.max(50, num("GATE_MIN_CALLS", 50)), breakeven: 0.526 },
+      // the venue's breakeven. GATE_RECORD adds the fade watch's record (same setup).
+      gate: { minCalls: Math.max(50, num("GATE_MIN_CALLS", 50)), breakeven, ...(seed ? { seed } : {}) },
       skipNyOpen: (raw("SKIP_NY_OPEN") ?? "on").toLowerCase() !== "off",
     },
     venue,
@@ -65,7 +76,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ExecutorConfig
     telegram: { token: raw("TELEGRAM_BOT_TOKEN"), chatId: raw("TELEGRAM_CHAT_ID") },
     onchain: {
       prdt: { rpcUrl: raw("PRDT_RPC_URL"), contract: raw("PRDT_CONTRACT") },
-      speed: { rpcUrl: raw("SPEED_RPC_URL"), contract: raw("SPEED_MARKETS_AMM") },
+      speed: { rpcUrl: raw("SPEED_RPC_URL"), contract: raw("SPEED_MARKETS_AMM"), maxBreakeven: raw("SPEED_MAX_BREAKEVEN") ? num("SPEED_MAX_BREAKEVEN", 0.58) : undefined },
       privateKey: raw("WALLET_PRIVATE_KEY"),
     },
   };

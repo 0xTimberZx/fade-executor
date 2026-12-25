@@ -22,9 +22,16 @@ export interface RiskConfig {
    * least `minCalls` calls AND its 95% Wilson floor beats `breakeven`. Below
    * that the bot keeps dry-running, whatever LIVE_TRADING says.
    */
-  gate?: { minCalls: number; breakeven: number };
+  gate?: Gate;
   /** Skip setups at the NY open (weekdays 09:00–10:30 New York): ~breakeven in testing. */
   skipNyOpen?: boolean;
+}
+
+export interface Gate {
+  minCalls: number;
+  breakeven: number;
+  /** PeeperBot's fade-watch record (same setup), counted with this bot's own: GATE_RECORD="wins/settled". */
+  seed?: { wins: number; settled: number };
 }
 
 /** 95% Wilson lower bound on a win rate. */
@@ -47,11 +54,12 @@ export interface GateStatus {
 }
 
 /** Has the executor's own record earned live trading? */
-export function gateStatus(ledger: readonly LedgerEntry[], gate: { minCalls: number; breakeven: number }): GateStatus {
-  const settled = ledger.filter((e) => e.stake > 0 && e.result !== undefined);
-  const wins = settled.filter((e) => e.result === "won").length;
-  const floor = wilsonLower(wins, settled.length);
-  return { passed: settled.length >= gate.minCalls && floor > gate.breakeven, settled: settled.length, wins, floor, ...gate };
+export function gateStatus(ledger: readonly LedgerEntry[], gate: Gate): GateStatus {
+  const own = ledger.filter((e) => e.stake > 0 && e.result !== undefined);
+  const n = own.length + (gate.seed?.settled ?? 0);
+  const wins = own.filter((e) => e.result === "won").length + (gate.seed?.wins ?? 0);
+  const floor = wilsonLower(wins, n);
+  return { passed: n >= gate.minCalls && floor > gate.breakeven, settled: n, wins, floor, minCalls: gate.minCalls, breakeven: gate.breakeven };
 }
 
 export function describeGate(g: GateStatus): string {

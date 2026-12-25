@@ -1,4 +1,7 @@
-// On-chain venues. Both are INTENTIONALLY NOT WIRED: placing a real bet needs
+// PRDT Pro venue. INTENTIONALLY NOT WIRED, and it can't be: PRDT Pro bets are
+// placed off-chain on PRDT's servers (its Arbitrum contract, ProBalance, only holds
+// deposits; only PRDT's operator moves balances), and PRDT has no public API.
+// Older note: on-chain venues were NOT WIRED: placing a real bet needs
 // the exact deployed contract, its ABI and entry method confirmed from the
 // venue's own docs or verified source, then a test with a few dollars. That is
 // a reviewed step, not something to guess. Until then `placeBet` refuses.
@@ -43,25 +46,4 @@ export class PrdtVenue implements Venue {
   }
 }
 
-/**
- * Speed Markets (speedmarkets.xyz): UP/DOWN on BTC or ETH with a chosen
- * expiry (here 30 minutes), priced from Pyth, paid in a stablecoin.
- */
-export class SpeedMarketsVenue implements Venue {
-  readonly name = "speedmarkets";
-  constructor(private readonly cfg: OnchainConfig) {}
-
-  assertReady(): void {
-    const m = missing(this.cfg, { rpc: "SPEED_RPC_URL", key: "WALLET_PRIVATE_KEY", contract: "SPEED_MARKETS_AMM" });
-    if (m.length > 0) throw new Error(`speedmarkets: missing ${m.join(", ")}`);
-  }
-
-  async placeBet(_req: BetRequest): Promise<string> {
-    throw new NotWiredError(
-      "speedmarkets",
-      "confirm the chain, the Speed Markets AMM address and its create-market method from the verified contract " +
-        "(asset BTC/ETH, direction, 30-minute expiry, buy-in, Pyth price update + fee, collateral approval), " +
-        "add ethers/viem, implement here, and test with the minimum buy-in."
-    );
-  }
-}
+// Speed Markets is wired in ./speedMarkets.ts.

@@ -162,7 +162,7 @@ describe("executor", () => {
   it("the on-chain venues refuse until wired", async () => {
     const v = new PrdtVenue({ rpcUrl: undefined, privateKey: undefined, contract: undefined });
     expect(() => v.assertReady()).toThrow(/PRDT_RPC_URL.*WALLET_PRIVATE_KEY.*PRDT_CONTRACT/);
-    await expect(v.placeBet({ symbol: "BTCUSDT", bet: "UP", stakeUsd: 1, holdMin: 30 })).rejects.toBeInstanceOf(NotWiredError);
+    await expect(v.placeBet({ symbol: "BTCUSDT", bet: "UP", stakeUsd: 1, holdMin: 30, price: 1 })).rejects.toBeInstanceOf(NotWiredError);
   });
 });
 
