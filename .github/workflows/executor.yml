@@ -7,9 +7,11 @@ name: Executor
 # Fade watch, so a dry run here only duplicates it. Run it only when testing.
 #
 # DRY RUN unless BOTH repository Variables are set: LIVE_TRADING=true and
-# VENUE=prdt|speedmarkets. The wallet key is passed only in that case. Even
+# VENUE=speedmarkets (PRDT Pro can't be wired: it has no on-chain bet or public API). The wallet key is passed only in that case. Even
 # then it stays a dry run until the live gate passes: 50+ settled calls whose
-# 95% floor beats the 52.6% breakeven (GATE_MIN_CALLS can raise the 50).
+# 95% floor beats the venue's breakeven: 56.7% on Speed Markets after fees
+# (GATE_MIN_CALLS can raise the 50; GATE_RECORD="wins/settled" adds PeeperBot's
+# fade watch record of the same setup).
 # Setups at the NY open (weekdays 09:00–10:30 ET) are skipped; SKIP_NY_OPEN=off.
 #
 # Start: Actions → Executor → Run workflow.
@@ -20,6 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       minutes: { description: "How long to run (minutes, max 200)", required: false, default: "60" }
+      testbet: { description: "Instead of running: ONE real Speed Markets test bet, e.g. 'BTCUSDT UP 3' (needs LIVE_TRADING=true, VENUE=speedmarkets)", required: false, default: "" }
 
 permissions:
   contents: read
@@ -64,12 +67,20 @@ jobs:
           PRDT_CONTRACT: ${{ vars.PRDT_CONTRACT }}
           SPEED_RPC_URL: ${{ vars.SPEED_RPC_URL }}
           SPEED_MARKETS_AMM: ${{ vars.SPEED_MARKETS_AMM }}
+          SPEED_MAX_BREAKEVEN: ${{ vars.SPEED_MAX_BREAKEVEN }}
+          GATE_RECORD: ${{ vars.GATE_RECORD }}
+          TESTBET: ${{ github.event.inputs.testbet }}
           # The key reaches the process only when live trading is switched on.
           WALLET_PRIVATE_KEY: ${{ vars.LIVE_TRADING == 'true' && secrets.WALLET_PRIVATE_KEY || '' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           RUN_MINUTES: ${{ github.event.inputs.minutes || '60' }}
         run: |
+          if [ -n "$TESTBET" ]; then
+            read -r sym dir usd <<< "$TESTBET"
+            npx tsx src/cli.ts testbet --symbol "${sym//[^A-Za-z]/}" --bet "${dir//[^A-Za-z]/}" --usd "${usd//[^0-9.]/}" --confirm
+            exit 0
+          fi
           m="${RUN_MINUTES//[^0-9]/}"; m="${m:-60}"; [ "$m" -gt 200 ] && m=200
           npm run run -- --for "$m"
       - name: Save ledger

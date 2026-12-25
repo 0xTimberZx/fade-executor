@@ -94,7 +94,7 @@ export class Executor {
           // The tested edge is a 30-minute hold; at 15 minutes it is below breakeven.
           if (holdMs !== 30 * 60_000) throw new Error(`hold is ${holdMs / 60_000} min: only 30-minute bets are allowed`);
           this.venue.assertReady();
-          entry.ref = await this.venue.placeBet({ symbol, bet: sig.bet, stakeUsd: intent.stake, holdMin: holdMs / 60_000 });
+          entry.ref = await this.venue.placeBet({ symbol, bet: sig.bet, stakeUsd: intent.stake, holdMin: holdMs / 60_000, price: entryPrice });
         } catch (err) {
           // Record the bar as handled (stake 0, not live) so a failure is never retried into a late entry.
           this.ledger.write([...ledger, { ...entry, live: false, stake: 0, venue: `${entry.venue} (failed)` }]);
@@ -158,6 +158,7 @@ export class Executor {
       `live: ${live.length} settled, ${rate(liveWon, live.length)} won · staked today $${stakedToday(ledger, now)} · losses today ${lossesToday(ledger, now)}`,
       `kill switch: ${this.killed() ? "ON" : "off"}`,
       ...(this.cfg.risk.gate ? [describeGate(gateStatus(ledger, this.cfg.risk.gate))] : []),
+      ...(this.cfg.risk.gate?.seed ? [`  (includes the fade watch record ${this.cfg.risk.gate.seed.wins}/${this.cfg.risk.gate.seed.settled} from GATE_RECORD)`] : []),
     ].join("\n");
   }
 

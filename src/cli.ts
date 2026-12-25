@@ -5,6 +5,10 @@
 //   status            config (secrets hidden) + ledger summary
 //   kill / unkill     create / remove the kill file: no new bets while it exists
 //   test              send a test Telegram message
+//   testbet --symbol BTCUSDT --bet UP --usd 2 --confirm
+//                     ONE real minimum Speed Markets bet by hand (checklist step 3). Needs
+//                     LIVE_TRADING=true, VENUE=speedmarkets and the key; skips the live gate
+//                     but not the kill switch or MAX_STAKE_PER_TRADE.
 
 import "dotenv/config";
 import { unlinkSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
@@ -13,7 +17,8 @@ import { loadConfig, describe, onlineMessage } from "./config.js";
 import { AlertDispatcher, ConsoleChannel, TelegramChannel, type AlertChannel } from "./alerts.js";
 import { fetchKlines } from "./feed.js";
 import { Executor, type Fetch } from "./executor.js";
-import { PrdtVenue, SpeedMarketsVenue } from "./venues/onchain.js";
+import { PrdtVenue } from "./venues/onchain.js";
+import { SpeedMarketsVenue } from "./venues/speedMarkets.js";
 import type { Venue } from "./venues/types.js";
 
 function flags(argv: string[]): Map<string, string> {
@@ -59,12 +64,33 @@ async function main(): Promise<void> {
 
   const onchain = (o: { rpcUrl?: string; contract?: string }) => ({ rpcUrl: o.rpcUrl, contract: o.contract, privateKey: cfg.onchain.privateKey });
   const venue: Venue | null =
-    cfg.venue === "prdt" ? new PrdtVenue(onchain(cfg.onchain.prdt)) : cfg.venue === "speedmarkets" ? new SpeedMarketsVenue(onchain(cfg.onchain.speed)) : null;
+    cfg.venue === "prdt" ? new PrdtVenue(onchain(cfg.onchain.prdt)) : cfg.venue === "speedmarkets" ? new SpeedMarketsVenue({ ...onchain(cfg.onchain.speed), maxBreakeven: cfg.onchain.speed.maxBreakeven }) : null;
   // Refuse to start live with a half-configured venue.
   if (cfg.risk.liveTrading) venue!.assertReady();
 
   const fetch: Fetch = (symbol, interval, limit, endTime) => fetchKlines({ symbol, interval, limit, ...(endTime === undefined ? {} : { endTime }) });
   const ex = new Executor(cfg, venue, dispatcher, fetch);
+
+  if (cmd === "testbet") {
+    if (!cfg.risk.liveTrading || cfg.venue !== "speedmarkets" || venue === null) throw new Error("testbet needs LIVE_TRADING=true and VENUE=speedmarkets");
+    if (cfg.risk.killed || existsSync(cfg.killFile)) throw new Error("kill switch is on");
+    const symbol = (f.get("symbol") ?? "BTCUSDT").toUpperCase();
+    const bet = (f.get("bet") ?? "UP").toUpperCase();
+    if (bet !== "UP" && bet !== "DOWN") throw new Error("--bet must be UP or DOWN");
+    const usd = Number(f.get("usd") ?? 2);
+    if (!(usd > 0) || usd > cfg.risk.maxStakePerTrade) throw new Error(`--usd must be > 0 and at most MAX_STAKE_PER_TRADE ${cfg.risk.maxStakePerTrade}`);
+    const last = (await fetch(symbol, "1m", 2)).at(-1)?.close;
+    if (last === undefined) throw new Error("no price");
+    console.log(`testbet: ${symbol} ${bet} 30m, spend $${usd} at ~${last}`);
+    if (f.get("confirm") !== "true") {
+      console.log("Add --confirm to place it. Nothing was sent.");
+      return;
+    }
+    const ref = await venue.placeBet({ symbol, bet, stakeUsd: usd, holdMin: 30, price: last });
+    console.log(`placed: ${ref}`);
+    await dispatcher.dispatch({ symbol, timeframeMin: 30, direction: "NONE", confidence: 0, entryPrice: 0, reason: `🧪 Test bet placed on Speed Markets: ${symbol} ${bet} $${usd}, 30 min.\n${ref}`, strategy: "fade-executor", live: true, ts: Date.now(), kind: "info" });
+    return;
+  }
 
   console.log(describe(cfg));
   if (cmd === "status") {
@@ -88,7 +114,7 @@ async function main(): Promise<void> {
     console.log("\n" + ex.status(Date.now()));
     return;
   }
-  throw new Error(`unknown command "${cmd}" — use run, once, status, kill, unkill or test`);
+  throw new Error(`unknown command "${cmd}" — use run, once, status, kill, unkill, test or testbet`);
 }
 
 main().catch((err) => {

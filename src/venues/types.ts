@@ -5,6 +5,8 @@ export interface BetRequest {
   bet: Dir;
   stakeUsd: number;
   holdMin: number;
+  /** Entry price the signal used (the strike the bet asks for). */
+  price: number;
 }
 
 export interface Venue {
