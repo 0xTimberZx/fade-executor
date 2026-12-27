@@ -78,3 +78,10 @@ describe("speed markets venue", () => {
     expect(() => loadConfig({ GATE_RECORD: "300/200" })).toThrow();
   });
 });
+
+describe("coins", () => {
+  it("trades BTC only by default; TARGETS adds ETH back", () => {
+    expect(loadConfig({}).targets).toEqual(["BTCUSDT"]);
+    expect(loadConfig({ TARGETS: "BTCUSDT,ETHUSDT" }).targets).toEqual(["BTCUSDT", "ETHUSDT"]);
+  });
+});
