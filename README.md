@@ -42,6 +42,10 @@ the close): BTC 56.4%, ETH 57.3% vs 52.6% breakeven at a 1.9× payout. One bet
 at a time per coin. A signal more than 60s old is skipped: in the backtest,
 entering 5 minutes late was roughly breakeven.
 
+**Coins: BTC only** by default, until ETH improves. Set the repository Variable
+`TARGETS=BTCUSDT,ETHUSDT` to add ETH back. `GATE_RECORD` should then be the
+record of the coins you trade (BTC-only from the fade report while ETH is off).
+
 ## Rules on every bet, live or dry
 
 | Rule | Default | Env |

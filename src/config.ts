@@ -53,7 +53,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ExecutorConfig
   }
   return {
     lead: (raw("LEAD") ?? "COREUSDT").toUpperCase(),
-    targets: (raw("TARGETS") ?? "BTCUSDT,ETHUSDT").toUpperCase().split(",").map((s) => s.trim()).filter(Boolean),
+    // BTC only by default (owner's call, 2026-12-27) until ETH improves; TARGETS=BTCUSDT,ETHUSDT adds it back.
+    targets: (raw("TARGETS") ?? "BTCUSDT").toUpperCase().split(",").map((s) => s.trim()).filter(Boolean),
     params: { ...DEFAULT_FADE_PARAMS },
     risk: {
       // Live only when explicitly "true" AND a real venue is chosen.
