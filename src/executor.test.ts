@@ -137,6 +137,26 @@ describe("executor", () => {
     expect(new Ledger(t.cfg.ledgerPath).read()[0]).toMatchObject({ result: "won", settlePrice: 100.1 });
   });
 
+  it("weak-CORE skip: a CORE drop under the line is recorded with no stake and no message", async () => {
+    // The default setup's CORE drop is 2%: bet. Raise the line above it to see the skip.
+    const t = setup({ skipWeakLead: 0.025 });
+    expect(await t.ex.tick(t.now())).toBe(true);
+    expect(t.ch.sent).toHaveLength(0);
+    const l = new Ledger(t.cfg.ledgerPath).read();
+    expect(l).toHaveLength(1);
+    expect(l[0]).toMatchObject({ stake: 0, live: false, venue: "skipped (weak CORE)" });
+    expect(await t.ex.tick(t.now() + 1000)).toBe(true); // same bar: not recorded twice
+    expect(new Ledger(t.cfg.ledgerPath).read()).toHaveLength(1);
+    expect(await t.ex.settle(t.now() + 31 * 60_000 + 90_000)).toBe(0); // never scored, never counts toward the gate
+  });
+
+  it("weak-CORE skip defaults to 1.67% and reads SKIP_WEAK_LEAD", () => {
+    expect(loadConfig({}).skipWeakLead).toBeCloseTo(0.0167, 6);
+    expect(loadConfig({ SKIP_WEAK_LEAD: "off" }).skipWeakLead).toBe(0);
+    expect(loadConfig({ SKIP_WEAK_LEAD: "1.6" }).skipWeakLead).toBeCloseTo(0.016, 6);
+    expect(() => loadConfig({ SKIP_WEAK_LEAD: "banana" })).toThrow(/SKIP_WEAK_LEAD/);
+  });
+
   it("stops at the kill file, checked every tick", async () => {
     const t = setup();
     writeFileSync(t.cfg.killFile, "x");
