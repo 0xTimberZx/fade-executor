@@ -68,6 +68,7 @@ jobs:
           SPEED_RPC_URL: ${{ vars.SPEED_RPC_URL }}
           SPEED_MARKETS_AMM: ${{ vars.SPEED_MARKETS_AMM }}
           SPEED_MAX_BREAKEVEN: ${{ vars.SPEED_MAX_BREAKEVEN }}
+          SKIP_WEAK_LEAD: ${{ vars.SKIP_WEAK_LEAD }}
           GATE_RECORD: ${{ vars.GATE_RECORD }}
           TARGETS: ${{ vars.TARGETS }}
           WALLET_ADDRESS: ${{ vars.WALLET_ADDRESS }}

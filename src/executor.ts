@@ -74,6 +74,17 @@ export class Executor {
       const sig = evaluateFadeSignal(lead!, candles, this.cfg.params, now);
       if (sig === null) continue;
       const ledger = this.ledger.read();
+      if (this.cfg.skipWeakLead > 0 && Math.abs(sig.leadPct) < this.cfg.skipWeakLead) {
+        // Not bet. Record the bar (stake 0) so it is handled once and, like the alerts,
+        // the same dump can't fire a later bet inside this call's 30 minutes.
+        const id = `${symbol}@${sig.barClose}`;
+        if (!ledger.some((e) => e.id === id) && !ledger.some((e) => e.symbol === symbol && e.settleAt > now)) {
+          const px = candles[candles.length - 1]?.close ?? sig.signalClose;
+          this.ledger.write([...ledger, { id, ts: now, symbol, bet: sig.bet, stake: 0, live: false, entryPrice: px, settleAt: now + holdMs, venue: "skipped (weak CORE)" }]);
+          console.log(`[executor] ${symbol} setup at ${hhmm(sig.barClose + 1)} UTC skipped: CORE fell ${(Math.abs(sig.leadPct) * 100).toFixed(2)}%, under the ${(this.cfg.skipWeakLead * 100).toFixed(2)}% line`);
+        }
+        continue;
+      }
       const intent = { id: `${symbol}@${sig.barClose}`, symbol, bet: sig.bet, stake: this.cfg.risk.stakeUsd, barClose: sig.barClose };
       const verdict = check(intent, { ...this.cfg.risk, killed: this.killed() }, ledger, now);
       if (!verdict.ok) {
