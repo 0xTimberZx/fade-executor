@@ -62,7 +62,9 @@ export class Executor {
   /** One pass at a 5m close. Returns false if the bar hasn't printed yet (caller retries). */
   async tick(now: number): Promise<boolean> {
     const limit = this.cfg.params.windowBars + 4;
-    const [lead, ...targets] = await Promise.all([this.cfg.lead, ...this.cfg.targets].map((s) => this.fetch(s, "5m", limit)));
+    // The top-of-range skip needs the coin's last 24 hours (288 bars) too.
+    const tLimit = this.cfg.skipTopOfRange ? Math.max(limit, RANGE_BARS + 4) : limit;
+    const [lead, ...targets] = await Promise.all([this.cfg.lead, ...this.cfg.targets].map((s, i) => this.fetch(s, "5m", i === 0 ? limit : tLimit)));
     const expectedClose = Math.floor(now / BAR_MS) * BAR_MS - 1;
     const fresh = (cs: readonly Candle[]): boolean => cs.some((c) => c.closeTime === expectedClose);
     if (!fresh(lead!) || !targets.every(fresh)) return false;
@@ -74,14 +76,21 @@ export class Executor {
       const sig = evaluateFadeSignal(lead!, candles, this.cfg.params, now);
       if (sig === null) continue;
       const ledger = this.ledger.read();
-      if (this.cfg.skipWeakLead > 0 && Math.abs(sig.leadPct) < this.cfg.skipWeakLead) {
+      const pos = this.cfg.skipTopOfRange ? rangePos(candles, sig.barClose) : null;
+      const why =
+        this.cfg.skipWeakLead > 0 && Math.abs(sig.leadPct) < this.cfg.skipWeakLead
+          ? { venue: "skipped (weak CORE)", log: `CORE fell ${(Math.abs(sig.leadPct) * 100).toFixed(2)}%, under the ${(this.cfg.skipWeakLead * 100).toFixed(2)}% line` }
+          : pos !== null && pos >= TOP_OF_RANGE
+            ? { venue: "skipped (top of range)", log: `${(pos * 100).toFixed(0)}% up the 24h range (top fifth)` }
+            : null;
+      if (why !== null) {
         // Not bet. Record the bar (stake 0) so it is handled once and, like the alerts,
         // the same dump can't fire a later bet inside this call's 30 minutes.
         const id = `${symbol}@${sig.barClose}`;
-        if (!ledger.some((e) => e.id === id) && !ledger.some((e) => e.symbol === symbol && e.settleAt > now)) {
+        if (!ledger.some((x) => x.id === id) && !ledger.some((x) => x.symbol === symbol && x.settleAt > now)) {
           const px = candles[candles.length - 1]?.close ?? sig.signalClose;
-          this.ledger.write([...ledger, { id, ts: now, symbol, bet: sig.bet, stake: 0, live: false, entryPrice: px, settleAt: now + holdMs, venue: "skipped (weak CORE)" }]);
-          console.log(`[executor] ${symbol} setup at ${hhmm(sig.barClose + 1)} UTC skipped: CORE fell ${(Math.abs(sig.leadPct) * 100).toFixed(2)}%, under the ${(this.cfg.skipWeakLead * 100).toFixed(2)}% line`);
+          this.ledger.write([...ledger, { id, ts: now, symbol, bet: sig.bet, stake: 0, live: false, entryPrice: px, settleAt: now + holdMs, venue: why.venue }]);
+          console.log(`[executor] ${symbol} setup at ${hhmm(sig.barClose + 1)} UTC skipped: ${why.log}`);
         }
         continue;
       }
@@ -203,4 +212,21 @@ export class Executor {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, Math.max(0, ms)));
+}
+
+/** Bars in the 24h range (288 × 5m), and the share of it that counts as the top. Same as the alerts. */
+export const RANGE_BARS = 288;
+export const TOP_OF_RANGE = 0.8;
+
+/** Where the signal bar's close sits in the last 24h of 5m bars (0 = low, 1 = high); null without a full 24h. */
+export function rangePos(candles: readonly Candle[], barClose: number): number | null {
+  const sorted = [...candles].sort((a, b) => a.openTime - b.openTime);
+  const i = sorted.findIndex((c) => c.closeTime === barClose);
+  if (i < RANGE_BARS - 1) return null;
+  let low = Infinity, high = -Infinity;
+  for (let k = i - RANGE_BARS + 1; k <= i; k++) {
+    low = Math.min(low, sorted[k]!.low);
+    high = Math.max(high, sorted[k]!.high);
+  }
+  return high > low ? (sorted[i]!.close - low) / (high - low) : null;
 }
