@@ -10,6 +10,8 @@ export interface ExecutorConfig {
   params: FadeParams;
   /** Don't bet calls whose lead fell less than this (fraction; 0 = bet all). Same as the fade alerts' skip. */
   skipWeakLead: number;
+  /** Don't bet calls whose signal bar closed in the top fifth of the coin's last 24h range. */
+  skipTopOfRange: boolean;
   risk: RiskConfig;
   venue: VenueName;
   ledgerPath: string;
@@ -58,10 +60,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ExecutorConfig
     // BTC only by default (owner's call, 2026-12-27) until ETH improves; TARGETS=BTCUSDT,ETHUSDT adds it back.
     targets: (raw("TARGETS") ?? "BTCUSDT").toUpperCase().split(",").map((s) => s.trim()).filter(Boolean),
     params: { ...DEFAULT_FADE_PARAMS },
-    // Weak-CORE skip: on 2026-12-29, back off 2026-12-30 (owner's call, matching the fade alerts).
-    // CORE drops of 1.50–1.67% won 52.4% out-of-sample (PeeperBot reports/fade-core-threshold-2026-12-27.txt),
-    // below Speed Markets' ~56.7% breakeven. SKIP_WEAK_LEAD=on (1.67%) or a percent skips them again.
+    // Both skips on (owner's call, 2026-12-30), for the executor only: the alerts send weak-CORE
+    // calls. At Speed Markets' 1.76x the BTC backtest (PeeperBot reports/fade-current-settings-2026-12-30.txt,
+    // 2 years) lost $65 per $10 stake betting every call, +$42 skipping the top of the range, +$374 skipping both.
+    // SKIP_WEAK_LEAD=off / SKIP_TOP_RANGE=off bet those calls again.
     skipWeakLead: skipWeakLeadFrom(raw("SKIP_WEAK_LEAD")),
+    skipTopOfRange: (raw("SKIP_TOP_RANGE") ?? "on").toLowerCase() !== "off",
     risk: {
       // Live only when explicitly "true" AND a real venue is chosen.
       liveTrading: raw("LIVE_TRADING") === "true" && venue !== "dryrun",
@@ -97,7 +101,7 @@ export function describe(cfg: ExecutorConfig): string {
   return [
     `mode: ${r.killed ? "KILLED" : r.liveTrading ? `LIVE on ${cfg.venue} once the live gate passes (dry run until then)` : "DRY RUN"}`,
     `setup: ${cfg.lead} ≥ ${(cfg.params.leadMovePct * 100).toFixed(2)}% + ${cfg.targets.join("/")} ≥ ${(cfg.params.ownMovePct * 100).toFixed(2)}% dump over 30m → bet UP for 30m`,
-    cfg.skipWeakLead > 0 ? `skips CORE drops under ${(cfg.skipWeakLead * 100).toFixed(2)}%` : "weak-CORE skip off: bets every call",
+    [cfg.skipWeakLead > 0 ? `skips CORE drops under ${(cfg.skipWeakLead * 100).toFixed(2)}%` : "bets weak CORE drops", cfg.skipTopOfRange ? "skips the top of the 24h range" : "bets the top of the 24h range"].join(" · "),
     `stake $${r.stakeUsd} · max $${r.maxStakePerTrade}/trade · $${r.maxStakePerDay}/day · stop after ${r.maxLossesPerDay} losses/day · skip if >${r.maxLateSec}s late`,
     `rules: 30-minute bets only · ${r.skipNyOpen ? "skips the NY open (09:00–10:30 ET)" : "trades the NY open"}` +
       (r.gate ? ` · live needs ${r.gate.minCalls}+ settled calls with a 95% floor above ${(r.gate.breakeven * 100).toFixed(1)}%` : ""),
@@ -118,9 +122,9 @@ export function onlineMessage(cfg: ExecutorConfig, forMinutes: number | undefine
   );
 }
 
-/** SKIP_WEAK_LEAD: "on" (1.67%) or a percent ("1.6"); unset/"off"/"0" bets every call. */
+/** SKIP_WEAK_LEAD: unset/"on" = 1.67%, a percent ("1.6"), or "off"/"0" to bet every call. */
 export function skipWeakLeadFrom(v: string | undefined): number {
-  if (v === undefined || v.trim() === "") return 0;
+  if (v === undefined || v.trim() === "") return 0.0167;
   if (/^(off|no|false|0+(\.0*)?)$/i.test(v.trim())) return 0;
   if (/^(on|yes|true)$/i.test(v.trim())) return 0.0167;
   const n = Number(v.trim().replace(/%$/, ""));

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { evaluateFadeSignal, DEFAULT_FADE_PARAMS } from "./signal.js";
 import { check, gateStatus, inNyOpen, wilsonLower, type LedgerEntry, type RiskConfig } from "./risk.js";
 import { loadConfig, describe as describeCfg, onlineMessage, type ExecutorConfig } from "./config.js";
-import { Executor, Ledger, type Fetch } from "./executor.js";
+import { Executor, Ledger, rangePos, type Fetch } from "./executor.js";
 import { AlertDispatcher, type Alert, type AlertChannel } from "./alerts.js";
 import { NotWiredError, type Venue } from "./venues/types.js";
 import { PrdtVenue } from "./venues/onchain.js";
@@ -150,12 +150,45 @@ describe("executor", () => {
     expect(await t.ex.settle(t.now() + 31 * 60_000 + 90_000)).toBe(0); // never scored, never counts toward the gate
   });
 
-  it("weak-CORE skip is off by default and reads SKIP_WEAK_LEAD", () => {
-    expect(loadConfig({}).skipWeakLead).toBe(0);
+  it("both skips are on by default; SKIP_WEAK_LEAD and SKIP_TOP_RANGE turn them off", () => {
+    expect(loadConfig({}).skipWeakLead).toBeCloseTo(0.0167, 6);
+    expect(loadConfig({}).skipTopOfRange).toBe(true);
+    expect(loadConfig({ SKIP_TOP_RANGE: "off" }).skipTopOfRange).toBe(false);
     expect(loadConfig({ SKIP_WEAK_LEAD: "on" }).skipWeakLead).toBeCloseTo(0.0167, 6);
     expect(loadConfig({ SKIP_WEAK_LEAD: "off" }).skipWeakLead).toBe(0);
     expect(loadConfig({ SKIP_WEAK_LEAD: "1.6" }).skipWeakLead).toBeCloseTo(0.016, 6);
     expect(() => loadConfig({ SKIP_WEAK_LEAD: "banana" })).toThrow(/SKIP_WEAK_LEAD/);
+  });
+
+  it("top-of-range skip: a dump that still closes in the top fifth of 24h is recorded, not bet", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fx-top-"));
+    const cfg: ExecutorConfig = { ...loadConfig({}), targets: ["BTCUSDT"], ledgerPath: join(dir, "ledger.json"), killFile: join(dir, "KILL") };
+    const ch = new Capture();
+    const now = T0 + 3_000;
+    // BTC spent the day at 80 and rallied to 100, then dipped 0.3%: a fade setup at ~98% up the 24h range.
+    const btc = [...Array(290).fill(80), 100, 100, 100, 100, 100, 100, 99.7];
+    const core = [...Array(290).fill(1), 1, 1, 1, 1, 1, 1, 0.98];
+    const fetch: Fetch = async (symbol, interval, limit) => {
+      if (interval === "1m") return [{ openTime: 0, open: 1, high: 1, low: 1, close: 99.7, volume: 1, closeTime: 1 }];
+      const c = symbol === "COREUSDT" ? core : btc;
+      return series(c, now).slice(-limit);
+    };
+    const ex = new Executor(cfg, null, new AlertDispatcher([ch]), fetch);
+    expect(await ex.tick(now)).toBe(true);
+    expect(ch.sent).toHaveLength(0);
+    expect(new Ledger(cfg.ledgerPath).read()).toMatchObject([{ stake: 0, venue: "skipped (top of range)" }]);
+    // With the skip off, the same setup is bet.
+    const dir2 = mkdtempSync(join(tmpdir(), "fx-top-"));
+    const ex2 = new Executor({ ...cfg, skipTopOfRange: false, ledgerPath: join(dir2, "l.json"), killFile: join(dir2, "K") }, null, new AlertDispatcher([ch]), fetch);
+    expect(await ex2.tick(now)).toBe(true);
+    expect(ch.sent[0]!.reason).toContain("DRY RUN: would bet BTCUSDT UP");
+  });
+
+  it("rangePos needs a full 24h and measures the close against its high and low", () => {
+    const now = T0 + 3_000;
+    const c = series([...Array(287).fill(100), 90, 110, 105], now);
+    expect(rangePos(c, c[c.length - 1]!.closeTime)).toBeCloseTo(0.75, 6);
+    expect(rangePos(c.slice(-100), c[c.length - 1]!.closeTime)).toBeNull();
   });
 
   it("stops at the kill file, checked every tick", async () => {
