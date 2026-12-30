@@ -58,9 +58,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ExecutorConfig
     // BTC only by default (owner's call, 2026-12-27) until ETH improves; TARGETS=BTCUSDT,ETHUSDT adds it back.
     targets: (raw("TARGETS") ?? "BTCUSDT").toUpperCase().split(",").map((s) => s.trim()).filter(Boolean),
     params: { ...DEFAULT_FADE_PARAMS },
-    // Weak-CORE skip (owner turned it on 2026-12-29, matching the fade alerts): CORE drops of
-    // 1.50–1.67% won 52.4% out-of-sample (PeeperBot reports/fade-core-threshold-2026-12-27.txt),
-    // below Speed Markets' ~56.7% breakeven. SKIP_WEAK_LEAD=off bets them again.
+    // Weak-CORE skip: on 2026-12-29, back off 2026-12-30 (owner's call, matching the fade alerts).
+    // CORE drops of 1.50–1.67% won 52.4% out-of-sample (PeeperBot reports/fade-core-threshold-2026-12-27.txt),
+    // below Speed Markets' ~56.7% breakeven. SKIP_WEAK_LEAD=on (1.67%) or a percent skips them again.
     skipWeakLead: skipWeakLeadFrom(raw("SKIP_WEAK_LEAD")),
     risk: {
       // Live only when explicitly "true" AND a real venue is chosen.
@@ -97,7 +97,7 @@ export function describe(cfg: ExecutorConfig): string {
   return [
     `mode: ${r.killed ? "KILLED" : r.liveTrading ? `LIVE on ${cfg.venue} once the live gate passes (dry run until then)` : "DRY RUN"}`,
     `setup: ${cfg.lead} ≥ ${(cfg.params.leadMovePct * 100).toFixed(2)}% + ${cfg.targets.join("/")} ≥ ${(cfg.params.ownMovePct * 100).toFixed(2)}% dump over 30m → bet UP for 30m`,
-    `skips CORE drops under ${(cfg.skipWeakLead * 100).toFixed(2)}%${cfg.skipWeakLead > 0 ? "" : " (off: bets every call)"}`,
+    cfg.skipWeakLead > 0 ? `skips CORE drops under ${(cfg.skipWeakLead * 100).toFixed(2)}%` : "weak-CORE skip off: bets every call",
     `stake $${r.stakeUsd} · max $${r.maxStakePerTrade}/trade · $${r.maxStakePerDay}/day · stop after ${r.maxLossesPerDay} losses/day · skip if >${r.maxLateSec}s late`,
     `rules: 30-minute bets only · ${r.skipNyOpen ? "skips the NY open (09:00–10:30 ET)" : "trades the NY open"}` +
       (r.gate ? ` · live needs ${r.gate.minCalls}+ settled calls with a 95% floor above ${(r.gate.breakeven * 100).toFixed(1)}%` : ""),
@@ -118,11 +118,12 @@ export function onlineMessage(cfg: ExecutorConfig, forMinutes: number | undefine
   );
 }
 
-/** SKIP_WEAK_LEAD: a percent ("1.67"); "off"/"0" bets every call; unset = 1.67%. */
+/** SKIP_WEAK_LEAD: "on" (1.67%) or a percent ("1.6"); unset/"off"/"0" bets every call. */
 export function skipWeakLeadFrom(v: string | undefined): number {
-  if (v === undefined || v.trim() === "") return 0.0167;
+  if (v === undefined || v.trim() === "") return 0;
   if (/^(off|no|false|0+(\.0*)?)$/i.test(v.trim())) return 0;
+  if (/^(on|yes|true)$/i.test(v.trim())) return 0.0167;
   const n = Number(v.trim().replace(/%$/, ""));
   if (Number.isFinite(n) && n > 0 && n < 10) return n / 100;
-  throw new Error(`SKIP_WEAK_LEAD must be a percent like 1.67, or off; got "${v}"`);
+  throw new Error(`SKIP_WEAK_LEAD must be on, off, or a percent like 1.67; got "${v}"`);
 }
