@@ -150,8 +150,9 @@ describe("executor", () => {
     expect(await t.ex.settle(t.now() + 31 * 60_000 + 90_000)).toBe(0); // never scored, never counts toward the gate
   });
 
-  it("weak-CORE skip defaults to 1.67% and reads SKIP_WEAK_LEAD", () => {
-    expect(loadConfig({}).skipWeakLead).toBeCloseTo(0.0167, 6);
+  it("weak-CORE skip is off by default and reads SKIP_WEAK_LEAD", () => {
+    expect(loadConfig({}).skipWeakLead).toBe(0);
+    expect(loadConfig({ SKIP_WEAK_LEAD: "on" }).skipWeakLead).toBeCloseTo(0.0167, 6);
     expect(loadConfig({ SKIP_WEAK_LEAD: "off" }).skipWeakLead).toBe(0);
     expect(loadConfig({ SKIP_WEAK_LEAD: "1.6" }).skipWeakLead).toBeCloseTo(0.016, 6);
     expect(() => loadConfig({ SKIP_WEAK_LEAD: "banana" })).toThrow(/SKIP_WEAK_LEAD/);
