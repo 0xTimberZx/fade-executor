@@ -12,6 +12,8 @@ export interface ExecutorConfig {
   skipWeakLead: number;
   /** Don't bet calls whose signal bar closed in the top fifth of the coin's last 24h range. */
   skipTopOfRange: boolean;
+  /** Don't bet calls whose coin's 5m MFI(14) at the signal bar is 60+ (a dump on buying flow). */
+  skipHighMfi: boolean;
   risk: RiskConfig;
   venue: VenueName;
   ledgerPath: string;
@@ -66,6 +68,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ExecutorConfig
     // SKIP_WEAK_LEAD=off / SKIP_TOP_RANGE=off bet those calls again.
     skipWeakLead: skipWeakLeadFrom(raw("SKIP_WEAK_LEAD")),
     skipTopOfRange: (raw("SKIP_TOP_RANGE") ?? "on").toLowerCase() !== "off",
+    // 5m MFI(14) 60+ skip (2027-01-01, matching the alerts): in the BTC backtest at 1.76x on top of
+    // both skips, +$374 → +$470 per $10 stake over 2 years. SKIP_HIGH_MFI=off bets them again.
+    skipHighMfi: (raw("SKIP_HIGH_MFI") ?? "on").toLowerCase() !== "off",
     risk: {
       // Live only when explicitly "true" AND a real venue is chosen.
       liveTrading: raw("LIVE_TRADING") === "true" && venue !== "dryrun",
@@ -101,7 +106,7 @@ export function describe(cfg: ExecutorConfig): string {
   return [
     `mode: ${r.killed ? "KILLED" : r.liveTrading ? `LIVE on ${cfg.venue} once the live gate passes (dry run until then)` : "DRY RUN"}`,
     `setup: ${cfg.lead} ≥ ${(cfg.params.leadMovePct * 100).toFixed(2)}% + ${cfg.targets.join("/")} ≥ ${(cfg.params.ownMovePct * 100).toFixed(2)}% dump over 30m → bet UP for 30m`,
-    [cfg.skipWeakLead > 0 ? `skips CORE drops under ${(cfg.skipWeakLead * 100).toFixed(2)}%` : "bets weak CORE drops", cfg.skipTopOfRange ? "skips the top of the 24h range" : "bets the top of the 24h range"].join(" · "),
+    [cfg.skipWeakLead > 0 ? `skips CORE drops under ${(cfg.skipWeakLead * 100).toFixed(2)}%` : "bets weak CORE drops", cfg.skipTopOfRange ? "skips the top of the 24h range" : "bets the top of the 24h range", cfg.skipHighMfi ? "skips 5m MFI 60+" : "bets 5m MFI 60+"].join(" · "),
     `stake $${r.stakeUsd} · max $${r.maxStakePerTrade}/trade · $${r.maxStakePerDay}/day · stop after ${r.maxLossesPerDay} losses/day · skip if >${r.maxLateSec}s late`,
     `rules: 30-minute bets only · ${r.skipNyOpen ? "skips the NY open (09:00–10:30 ET)" : "trades the NY open"}` +
       (r.gate ? ` · live needs ${r.gate.minCalls}+ settled calls with a 95% floor above ${(r.gate.breakeven * 100).toFixed(1)}%` : ""),
