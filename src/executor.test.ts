@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { evaluateFadeSignal, DEFAULT_FADE_PARAMS } from "./signal.js";
 import { check, gateStatus, inNyOpen, wilsonLower, type LedgerEntry, type RiskConfig } from "./risk.js";
 import { loadConfig, describe as describeCfg, onlineMessage, type ExecutorConfig } from "./config.js";
-import { Executor, Ledger, rangePos, type Fetch } from "./executor.js";
+import { Executor, Ledger, mfi14, rangePos, type Fetch } from "./executor.js";
 import { AlertDispatcher, type Alert, type AlertChannel } from "./alerts.js";
 import { NotWiredError, type Venue } from "./venues/types.js";
 import { PrdtVenue } from "./venues/onchain.js";
@@ -154,6 +154,8 @@ describe("executor", () => {
     expect(loadConfig({}).skipWeakLead).toBeCloseTo(0.0167, 6);
     expect(loadConfig({}).skipTopOfRange).toBe(true);
     expect(loadConfig({ SKIP_TOP_RANGE: "off" }).skipTopOfRange).toBe(false);
+    expect(loadConfig({}).skipHighMfi).toBe(true);
+    expect(loadConfig({ SKIP_HIGH_MFI: "off" }).skipHighMfi).toBe(false);
     expect(loadConfig({ SKIP_WEAK_LEAD: "on" }).skipWeakLead).toBeCloseTo(0.0167, 6);
     expect(loadConfig({ SKIP_WEAK_LEAD: "off" }).skipWeakLead).toBe(0);
     expect(loadConfig({ SKIP_WEAK_LEAD: "1.6" }).skipWeakLead).toBeCloseTo(0.016, 6);
@@ -182,6 +184,36 @@ describe("executor", () => {
     const ex2 = new Executor({ ...cfg, skipTopOfRange: false, ledgerPath: join(dir2, "l.json"), killFile: join(dir2, "K") }, null, new AlertDispatcher([ch]), fetch);
     expect(await ex2.tick(now)).toBe(true);
     expect(ch.sent[0]!.reason).toContain("DRY RUN: would bet BTCUSDT UP");
+  });
+
+  it("high-MFI skip: a dump on buying flow is recorded, not bet; a sold-out one is bet", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fx-mfi-"));
+    const cfg: ExecutorConfig = { ...loadConfig({}), skipTopOfRange: false, targets: ["BTCUSDT"], ledgerPath: join(dir, "ledger.json"), killFile: join(dir, "KILL") };
+    const ch = new Capture();
+    const now = T0 + 3_000;
+    const core = [...Array(14).fill(1), 1, 1, 1, 1, 1, 1, 0.98];
+    const run = async (btc: number[], c: ExecutorConfig) => {
+      const fetch: Fetch = async (symbol, interval, limit) => {
+        if (interval === "1m") return [{ openTime: 0, open: 1, high: 1, low: 1, close: btc[btc.length - 1]!, volume: 1, closeTime: 1 }];
+        return series(symbol === "COREUSDT" ? core : btc, now).slice(-limit);
+      };
+      return new Executor(c, null, new AlertDispatcher([ch]), fetch).tick(now);
+    };
+    const bought = [...Array.from({ length: 18 }, (_, i) => 100 + i), 118, 119, 117, 115, 114];
+    expect(await run(bought, cfg)).toBe(true);
+    expect(ch.sent).toHaveLength(0);
+    expect(new Ledger(cfg.ledgerPath).read()).toMatchObject([{ stake: 0, venue: "skipped (high MFI)" }]);
+    const dir2 = mkdtempSync(join(tmpdir(), "fx-mfi-"));
+    const sold = [...Array.from({ length: 18 }, (_, i) => 140 - i), 122, 121, 120.5, 120.4, 120.1];
+    expect(await run(sold, { ...cfg, ledgerPath: join(dir2, "l.json"), killFile: join(dir2, "K") })).toBe(true);
+    expect(ch.sent[0]!.reason).toContain("DRY RUN: would bet BTCUSDT UP");
+  });
+
+  it("mfi14 reads the flow up to the signal bar", () => {
+    const now = T0 + 3_000;
+    const up = series(Array.from({ length: 16 }, (_, i) => 100 + i), now);
+    expect(mfi14(up, up[up.length - 1]!.closeTime)).toBe(100);
+    expect(mfi14(up.slice(-10), up[up.length - 1]!.closeTime)).toBeNull();
   });
 
   it("rangePos needs a full 24h and measures the close against its high and low", () => {

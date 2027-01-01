@@ -63,7 +63,7 @@ export class Executor {
   async tick(now: number): Promise<boolean> {
     const limit = this.cfg.params.windowBars + 4;
     // The top-of-range skip needs the coin's last 24 hours (288 bars) too.
-    const tLimit = this.cfg.skipTopOfRange ? Math.max(limit, RANGE_BARS + 4) : limit;
+    const tLimit = Math.max(limit, this.cfg.skipTopOfRange ? RANGE_BARS + 4 : 0, this.cfg.skipHighMfi ? MFI_BARS + 6 : 0);
     const [lead, ...targets] = await Promise.all([this.cfg.lead, ...this.cfg.targets].map((s, i) => this.fetch(s, "5m", i === 0 ? limit : tLimit)));
     const expectedClose = Math.floor(now / BAR_MS) * BAR_MS - 1;
     const fresh = (cs: readonly Candle[]): boolean => cs.some((c) => c.closeTime === expectedClose);
@@ -77,12 +77,15 @@ export class Executor {
       if (sig === null) continue;
       const ledger = this.ledger.read();
       const pos = this.cfg.skipTopOfRange ? rangePos(candles, sig.barClose) : null;
+      const mfiNow = this.cfg.skipHighMfi ? mfi14(candles, sig.barClose) : null;
       const why =
         this.cfg.skipWeakLead > 0 && Math.abs(sig.leadPct) < this.cfg.skipWeakLead
           ? { venue: "skipped (weak CORE)", log: `CORE fell ${(Math.abs(sig.leadPct) * 100).toFixed(2)}%, under the ${(this.cfg.skipWeakLead * 100).toFixed(2)}% line` }
           : pos !== null && pos >= TOP_OF_RANGE
             ? { venue: "skipped (top of range)", log: `${(pos * 100).toFixed(0)}% up the 24h range (top fifth)` }
-            : null;
+            : mfiNow !== null && mfiNow >= MFI_HIGH
+              ? { venue: "skipped (high MFI)", log: `5m MFI(14) ${mfiNow.toFixed(0)}, still buying flow` }
+              : null;
       if (why !== null) {
         // Not bet. Record the bar (stake 0) so it is handled once and, like the alerts,
         // the same dump can't fire a later bet inside this call's 30 minutes.
@@ -229,4 +232,23 @@ export function rangePos(candles: readonly Candle[], barClose: number): number |
     high = Math.max(high, sorted[k]!.high);
   }
   return high > low ? (sorted[i]!.close - low) / (high - low) : null;
+}
+
+/** 5m MFI(14) at or above this: the coin dumped while money was still flowing in. Same as the alerts. */
+export const MFI_HIGH = 60;
+export const MFI_BARS = 14;
+
+/** MFI(14) over the bars up to and including the signal bar; null without 15 bars or any flow. */
+export function mfi14(candles: readonly Candle[], barClose: number, n = MFI_BARS): number | null {
+  const past = [...candles].filter((c) => c.closeTime <= barClose).sort((a, b) => a.openTime - b.openTime).slice(-(n + 1));
+  if (past.length < n + 1) return null;
+  let pos = 0, neg = 0;
+  for (let k = 1; k < past.length; k++) {
+    const b = past[k]!, a = past[k - 1]!;
+    const tp = (b.high + b.low + b.close) / 3, prev = (a.high + a.low + a.close) / 3;
+    if (tp > prev) pos += tp * b.volume;
+    else if (tp < prev) neg += tp * b.volume;
+  }
+  if (pos + neg === 0) return null;
+  return neg === 0 ? 100 : 100 - 100 / (1 + pos / neg);
 }
